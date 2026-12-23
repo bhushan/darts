@@ -89,7 +89,7 @@ Config (first match wins per variable):
 
 Instructions: ~/.darts/AGENTS.md, then AGENTS.md from the repo root down to here.
 
-MCP servers: any entry in ./.mcp.json, e.g.
+MCP servers: entries in ~/.darts/.mcp.json (every folder) and ./.mcp.json, e.g.
   { "mcpServers": { "myserver": { "command": "node", "args": ["server.js"] } } }
 Remote servers connect over streamable HTTP with a url instead of a command:
   { "mcpServers": { "brain": { "url": "https://example.com/mcp" } } }
@@ -249,9 +249,13 @@ async function main(): Promise<void> {
 
   // MCP servers connect after the clear so their status lines are visible
   // (a console.error here used to be erased by the screen clear).
-  const mcp = runRepoCode
-    ? await loadMcpTools(settings.cwd, { log: (line) => outT(p.dim(line) + '\n') })
-    : { tools: [], servers: [], close: async () => {} };
+  // ~/.darts/.mcp.json is the user's own and always loads; the folder's
+  // .mcp.json only once the folder is trusted.
+  const mcp = await loadMcpTools(settings.cwd, {
+    log: (line) => outT(p.dim(line) + '\n'),
+    globalDir: path.join(os.homedir(), '.darts'),
+    folder: runRepoCode,
+  });
   registry.registerAll(mcp.tools, 'mcp');
 
   if (repoCode && !runRepoCode) {

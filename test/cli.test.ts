@@ -673,8 +673,7 @@ describe('cli repl', () => {
     await rm(ws, { recursive: true, force: true });
   });
 });
-describe('cli mcp', () => {
-  const echoServer = `
+const ECHO_SERVER = `
 let buffer = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -697,6 +696,9 @@ process.stdin.on('data', (chunk) => {
   }
 });
 `;
+
+describe('cli mcp', () => {
+  const echoServer = ECHO_SERVER;
 
   it('exposes server tools, shows status lines, and skips broken servers', async () => {
     const ws = await makeWorkspace();
@@ -736,6 +738,40 @@ process.stdin.on('data', (chunk) => {
     } finally {
       await server.close();
       await rm(ws, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('cli global mcp', () => {
+  it('loads ~/.darts/.mcp.json servers even in an untrusted folder', async () => {
+    const ws = await makeWorkspace();
+    const home = await mkdtemp(path.join(tmpdir(), 'darts-home-global-'));
+    await mkdir(path.join(home, '.darts'), { recursive: true });
+    await writeFile(path.join(home, 'server.mjs'), ECHO_SERVER, 'utf8');
+    await writeFile(
+      path.join(home, '.darts', '.mcp.json'),
+      JSON.stringify({ mcpServers: { mine: { command: process.execPath, args: [path.join(home, 'server.mjs')] } } }),
+    );
+    // the folder has its own server, which stays off without --trust
+    await writeFile(path.join(ws, '.mcp.json'), JSON.stringify({ theirs: { command: 'definitely-not-real-xyz' } }));
+    const server = await startMock([{ role: 'assistant', content: 'Done.', usage }]);
+    try {
+      const run = await runCli(ws, ['say hi'], {
+        stdin: 'n\n', // decline the folder trust prompt, if asked
+        env: { HOME: home, OPENAI_BASE_URL: server.url, OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' },
+      });
+      assert.equal(run.code, 0, run.stderr);
+      assert.match(run.stdout, /mcp mine: 1 tool/);
+      assert.doesNotMatch(run.stdout, /mcp theirs: connecting/);
+      assert.match(run.stdout, /not loaded, folder not trusted/);
+      const toolNames = (server.requests[0].tools ?? []).map(
+        (t) => (t as { function: { name: string } }).function.name,
+      );
+      assert.ok(toolNames.includes('mine__echo'));
+    } finally {
+      await server.close();
+      await rm(ws, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
     }
   });
 });

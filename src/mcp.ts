@@ -67,6 +67,11 @@ export interface McpOptions {
   auth?: boolean;
   /** how the sign-in page is opened; tests swap in a fake browser */
   openBrowser?: (url: string) => boolean;
+  /** also load <globalDir>/.mcp.json (the CLI passes ~/.darts); the
+   *  folder's entry wins a name clash. Unset: folder only. */
+  globalDir?: string;
+  /** load the folder's own .mcp.json; false for an untrusted folder */
+  folder?: boolean;
 }
 
 const PROTOCOL_VERSION = '2025-06-18';
@@ -913,7 +918,10 @@ export async function loadMcpTools(cwd: string, opts: McpOptions = {}): Promise<
   const log = opts.log ?? ((line: string) => console.error(`[darts] ${line}`));
   const allowAuth = opts.auth !== false;
   const open = opts.openBrowser ?? openBrowser;
-  const config = await loadMcpConfig(cwd);
+  // the user's own servers, then the folder's (which wins a name clash)
+  const global = opts.globalDir ? await loadMcpConfig(opts.globalDir) : null;
+  const local = opts.folder === false ? null : await loadMcpConfig(cwd);
+  const config = global || local ? { ...global, ...local } : null;
   if (!config) return { tools: [], servers: [], close: async () => {} };
 
   const tools: ToolDef[] = [];

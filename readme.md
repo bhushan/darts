@@ -50,7 +50,9 @@ current folder.
 Both run code at startup, so darts lists them and asks before the first run in a
 folder, and again when they change.
 
-MCP servers live in `.mcp.json`. A `command` runs a local server over stdio; a
+MCP servers live in `.mcp.json`: `~/.darts/.mcp.json` loads in every folder (no trust
+prompt, it's yours), the folder's own `./.mcp.json` once the folder is trusted, and
+the folder's entry wins a name clash. A `command` runs a local server over stdio; a
 `url` connects to a remote one over streamable HTTP (https, or http on localhost):
 
 ```json

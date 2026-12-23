@@ -607,6 +607,39 @@ describe('remote mcp servers', () => {
     });
   });
 
+  it('merges ~/.darts/.mcp.json with the folder, the folder winning a name clash', async () => {
+    const a = await startServer(standardHandler([{ name: 'from_global' }]));
+    const b = await startServer(standardHandler([{ name: 'from_folder' }]));
+    try {
+      await withTempDir(async (home) => {
+        await writeFile(
+          path.join(home, '.mcp.json'),
+          JSON.stringify({ mcpServers: { brain: { url: a.url }, shared: { url: a.url } } }),
+          'utf8',
+        );
+        await withTempDir(async (cwd) => {
+          await writeFile(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { shared: { url: b.url } } }), 'utf8');
+          const all = await loadMcpTools(cwd, { log: () => {}, globalDir: home });
+          await all.close();
+          assert.deepEqual(all.servers.sort(), ['brain', 'shared']);
+          assert.deepEqual(all.tools.map((t) => t.name).sort(), ['brain__from_global', 'shared__from_folder']);
+
+          // an untrusted folder: its own servers stay off, the global ones load
+          const globalOnly = await loadMcpTools(cwd, { log: () => {}, globalDir: home, folder: false });
+          await globalOnly.close();
+          assert.deepEqual(globalOnly.tools.map((t) => t.name).sort(), ['brain__from_global', 'shared__from_global']);
+
+          // no globalDir: only the folder (tests never read the real home)
+          const folderOnly = await loadMcpTools(cwd, { log: () => {} });
+          await folderOnly.close();
+          assert.deepEqual(folderOnly.servers, ['shared']);
+        });
+      });
+    } finally {
+      await Promise.all([a.close(), b.close()]);
+    }
+  });
+
   it('refuses a redirect to another host', async () => {
     const s = await startServer((body, respond) => {
       if (body.method === 'initialize') {
