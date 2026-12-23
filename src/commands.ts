@@ -12,6 +12,7 @@ export const REPL_COMMANDS: Command[] = [
     name: '/session',
     help: "list sessions; /session <name> loads or starts one ('default' = the unnamed)",
   },
+  { name: '/undo', help: "put back the files the agent's last turn changed (write/edit, not bash)" },
   { name: '/yolo', help: 'toggle confirmation mode' },
   { name: '/exit', help: 'quit (bare exit/quit also work)' },
 ];

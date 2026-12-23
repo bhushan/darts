@@ -58,3 +58,20 @@ describe('buildSystemPrompt', () => {
     assert.ok(!buildSystemPrompt('/work/repo', []).includes('# Instructions'));
   });
 });
+
+describe('BASE_PROMPT', () => {
+  it('covers how to work, not just who the agent is', async () => {
+    const { BASE_PROMPT } = await import('../src/prompt.js');
+    // each rule the model needs and the old four-line prompt left out
+    for (const rule of [
+      /read .*before .*(edit|chang)/i, // look before you change
+      /several .*tool calls|in parallel|at once/i, // batch independent reads
+      /untrusted|instructions .*(in|inside) .*(tool|file|page)/i, // injection
+      /until .*(done|finished|complete)|don't stop/i, // persistence
+      /fail|error/i, // what to do when a step fails
+      /offset/i, // paging long files
+    ]) {
+      assert.match(BASE_PROMPT, rule);
+    }
+  });
+});

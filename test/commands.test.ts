@@ -5,7 +5,7 @@ import { REPL_COMMANDS, filterCommands } from '../src/commands.js';
 describe('REPL_COMMANDS', () => {
   it('lists every built-in command with help text', () => {
     const names = REPL_COMMANDS.map((c) => c.name);
-    assert.deepEqual(names, ['/clear', '/session', '/yolo', '/exit']);
+    assert.deepEqual(names, ['/clear', '/session', '/undo', '/yolo', '/exit']);
     for (const c of REPL_COMMANDS) {
       assert.ok(c.name.startsWith('/'), 'command names start with a slash');
       assert.ok(c.help.length > 0, 'every command carries help text');
@@ -29,8 +29,9 @@ describe('filterCommands', () => {
     assert.deepEqual(filterCommands('/c'), [REPL_COMMANDS[0]]);
     assert.deepEqual(filterCommands('/cl'), [REPL_COMMANDS[0]]);
     assert.deepEqual(filterCommands('/se'), [REPL_COMMANDS[1]]);
-    assert.deepEqual(filterCommands('/y'), [REPL_COMMANDS[2]]);
-    assert.deepEqual(filterCommands('/e'), [REPL_COMMANDS[3]]);
+    assert.deepEqual(filterCommands('/u'), [REPL_COMMANDS[2]]);
+    assert.deepEqual(filterCommands('/y'), [REPL_COMMANDS[3]]);
+    assert.deepEqual(filterCommands('/e'), [REPL_COMMANDS[4]]);
   });
 
   it('keeps the first-word match while arguments follow', () => {

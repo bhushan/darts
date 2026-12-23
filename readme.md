@@ -5,7 +5,7 @@ A CLI coding agent built from scratch on any OpenAI-compatible endpoint.
 ## Setup
 
 ```bash
-npm install darts -g    # or npm install in a clone
+npm install -g @rckstrbhushan/darts    # or npm install in a clone
 ```
 
 Set your API key:
@@ -39,6 +39,7 @@ npm start -- --yolo --model llama3 "..."  # flags
 - `--max-turns <n>` — cap agent loop iterations (default 25, or `AGENT_MAX_TURNS`)
 - `--compact-at <n>` — summarize older messages past this many tokens
 - `--trust` — run this folder's plugins and MCP servers without asking
+- `--fresh` — start a new session, ignoring the saved one
 
 ### Project instructions
 
@@ -76,6 +77,9 @@ bearer header instead.
 
 - `/clear` — reset conversation history and clear the screen
 - `/session` — list sessions; `/session <name>` loads or starts one
+- `/undo` — put back the files the agent's last turn changed (`write_file` and
+  `edit_file` only; what `bash` did is not undone). Repeat to go further back,
+  up to 20 turns. The model is told its edits are gone.
 - `/yolo` — toggle confirmation mode
 - `/exit` — quit (bare `exit`/`quit` also work)
 
@@ -86,12 +90,18 @@ commands above the input box; they narrow as you type (`/c` → `/clear`).
 
 | Tool          | Notes                                            |
 |---------------|--------------------------------------------------|
-| `read_file`   | read a file, optionally at an offset/limit       |
-| `write_file`  | create or overwrite a file                       |
-| `edit_file`   | exact-match string replacement                   |
+| `read_file`   | up to 2000 lines / ~50 KB per call, then a note with the offset to read on from |
+| `write_file`  | create or overwrite a file (asks first)          |
+| `edit_file`   | exact-match string replacement (asks first)      |
 | `list_dir`    | list a directory (sorted)                        |
-| `grep`        | regex search, skips `node_modules` and `.git`    |
-| `bash`        | run a shell command, captures output             |
+| `grep`        | regex search, skips `node_modules`, `.git`, `dist` |
+| `glob`        | find files by name or path pattern               |
+| `bash`        | run a shell command, captures output (asks first) |
+| `web_search`  | search the web (Exa, free; `EXA_API_KEY` raises limits) |
+| `web_fetch`   | fetch a page as text; URLs no search returned ask first |
+
+Read-only tools (`read_file`, `list_dir`, `grep`, `glob`, `web_search`) run in
+parallel when the model asks for several at once.
 
 See `DESIGN.md` for the full design and decisions.
 

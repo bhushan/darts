@@ -200,8 +200,9 @@ describe('hintRows', () => {
     assert.equal(rows.length, REPL_COMMANDS.length);
     assert.ok(rows[0].startsWith('  /clear    reset'));
     assert.ok(rows[1].startsWith('  /session  list'));
-    assert.ok(rows[2].startsWith('  /yolo     toggle'));
-    assert.ok(rows[3].startsWith('  /exit     quit'));
+    assert.ok(rows[2].startsWith('  /undo     put back'));
+    assert.ok(rows[3].startsWith('  /yolo     toggle'));
+    assert.ok(rows[4].startsWith('  /exit     quit'));
     for (const row of rows) assert.ok(plainLen(row) <= 60);
   });
 
