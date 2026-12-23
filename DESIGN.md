@@ -1,0 +1,273 @@
+# Design: darts
+
+darts is a CLI coding agent built from scratch on any OpenAI-compatible endpoint.
+
+## Agent loop
+
+```
+user prompt
+  messages = [system, ...history, user]
+  repeat (max N turns, default 25):
+    response = model.chat(messages, tools)
+    messages.push(response)
+    if response has no tool_calls:
+      return response.content        # done
+    for each tool_call:
+      result = dispatch(tool_call)   # may prompt user first
+      messages.push(tool result)
+```
+
+- **Stop condition:** assistant message with no `tool_calls`.
+- **Iteration cap:** `--max-turns` (default 25) so it can't run away.
+- **Errors are recoverable:** a failed tool call returns the error text as the
+  tool result; the model sees it and can retry or change approach.
+- **Bad calls never run:** malformed JSON or missing required arguments go
+  back to the model as an error, before any confirmation. Malformed arguments
+  are stored as `{}` so strict servers accept the replayed history.
+- **Interrupt:** Esc or Ctrl-C aborts the model call and the running tool,
+  and answers the remaining tool calls with "not run".
+- **Interrupted turns:** the REPL stays alive and keeps the turn in history,
+  partial answer included, ending on an assistant message marked
+  `[interrupted by the user]`. Lines queued during the turn are the steer:
+  the leading plain ones go next, joined into one message (a queued
+  `/command` or `!command` still runs on its own). A failed model call keeps
+  the turn only if tools ran in it. Single-shot exits 1 on an error, a
+  cancel, or the turn cap.
+- **History:** kept in-memory per session; single-shot mode (`agent "task"`)
+  starts fresh, REPL mode accumulates turns.
+
+## Tools (v1)
+
+| Tool          | Args                                        | Notes |
+|---------------|---------------------------------------------|-------|
+| `read_file`   | `path`, `offset?`, `limit?`                 | content truncated with a note if huge |
+| `write_file`  | `path`, `content`                           | create or overwrite |
+| `edit_file`   | `path`, `old_string`, `new_string`, `replace_all?` | exact match; ambiguous (N>1, no replace_all) is an error |
+| `list_dir`    | `path`                                      | names + kind, sorted |
+| `grep`        | `pattern`, `path?`, `include?`              | native TS walk + regex; skips `node_modules`, `.git` |
+| `bash`        | `command`, `timeout?`                       | own process group, empty stdin; the default 120s timeout kills the whole group; keeps the first and last ~15KB of each stream; background processes holding its output stop when darts exits |
+
+All tools take paths relative to cwd (absolute allowed). No sandbox in v1;
+path escapes are noted but permitted.
+
+## Safety model
+
+- **Auto-approve:** tools marked `autoApprove: true` (`read_file`, `list_dir`, `grep`).
+- **Confirm:** `write_file`, `edit_file` (show a preview), `bash` (show command).
+- `--yolo` flag skips all confirmations.
+- Confirmation prompt shows the action + a short preview; `y/N` to run. On a
+  terminal only a line entered after the prompt counts, so a queued message
+  can't approve a command.
+
+## Config
+
+Variables (shell env wins; then the nearest `.env` walking up from cwd,
+git-style; then `~/.darts/.env` as a global fallback):
+
+| Var              | Default                  |
+|------------------|--------------------------|
+| `OPENAI_BASE_URL`| `https://api.openai.com/v1` |
+| `OPENAI_API_KEY` | required (local servers may accept any value) |
+| `AGENT_MODEL`    | `gpt-4o-mini`            |
+| `AGENT_COMPACT_AT` | `64000`                |
+
+Flags: `--model`, `--yolo`, `--trust`, `--max-turns`, `--compact-at`, `--fresh`, `--help`, `--version`.
+
+## Layout
+
+```
+package.json / tsconfig.json / tsconfig.build.json
+plugins/                 drop-in tool files, auto-loaded at startup
+src/
+  config.ts    env + flags -> resolved settings
+  types.ts     shared types (ToolDef, ToolResult, RunContext, Settings)
+  client.ts    OpenAI adapter (chat.completions with tools, baseURL override)
+  tools.ts     the six built-in tool definitions
+  registry.ts  tool registry: discovery, overrides, gate + dispatch
+  loop.ts      the agent loop above
+  compact.ts   summarizing older context
+  prompt.ts    system prompt, environment, AGENTS.md files
+  trust.ts     asks before a folder's plugins and MCP servers run
+  session.ts   history persistence (.darts/session.json, .darts/sessions/)
+  commands.ts  the REPL command list (help text, banner, autocomplete hints)
+  cli.ts       entry: REPL + single-shot modes
+test/                  one *.test.ts per module + test-utils.ts helpers
+```
+
+## Decisions
+
+- **`openai` SDK, not raw fetch** — one dep, and `baseURL` makes it work with
+  OpenRouter, Ollama, vLLM, etc.
+- **Chat Completions API, not Responses API** — far better support across
+  OpenAI-compatible endpoints.
+- **No streaming in v1** — non-streaming first; add later if wanted.
+- **grep implemented natively** — no ripgrep dependency, predictable behavior.
+- **System prompt:** inspect before editing; prefer `edit_file` over
+  `write_file` for changes; verify work (read back / run tests) before
+  finishing; answer concisely.
+
+## CLI
+
+```
+darts "fix the failing tests"       # single-shot
+darts                               # REPL (starts fresh; /session loads a saved one)
+darts --fresh                       # new session, ignoring the saved one
+darts --yolo --model llama3 "..."   # flags
+darts --help / --version
+```
+
+REPL commands: `/clear` (reset conversation history + clear screen),
+`/session` (list sessions; load or start one by name), `/yolo` (toggle
+confirmation mode), `/exit` (quit; bare `exit`/`quit` also work). Model
+output streams live; Esc or Ctrl-C interrupts the running turn and sends
+any queued lines next (at the prompt Ctrl-C clears the input box).
+
+## Terminal UI
+
+Model output is rendered from a streamed subset of markdown:
+fenced code blocks (fences swallowed, dim `│ ` gutter, blank lines above
+and below the block), headings (bold cyan), lists (dim markers, nesting
+preserved), bold, italic, and inline code chips. Fenced code is
+syntax-highlighted (`src/highlight.ts`): keywords magenta, strings green,
+numbers yellow, comments dim italic — for the common languages, with
+multi-line state for block comments, template literals and docstrings. A
+fence holding a git diff (`diff`/`git`/`patch`, or an untagged fence whose
+first line looks like diff output) renders `+` green, `-` red, `@@` cyan,
+file headers dim and the `diff --git` line bold. Lines render when their
+newline arrives, so nothing flickers half-styled mid-stream
+(`src/markdown.ts`).
+
+While a turn runs, one "live" line animates a braille-frame spinner
+(`src/spinner.ts`): first the dim `thinking` line — replaced in place by the
+first delta — then each tool call's `⚙ tool brief` line, which spins while
+its tool runs and swaps the frame for a green ✔ the moment the result is in
+hand (`onToolDone`), freezing when the next output arrives. The
+tick redraws only that line and restores the cursor, so streaming text and
+the confirmation prompt are undisturbed; when stdout isn't a TTY the
+spinner is skipped. `edit_file` calls print a diff preview below the tool
+line — removals red, additions green — and `write_file` previews the file
+it puts down the same way, all additions green; both are capped with a
+`… +N more` note (`src/diff.ts`), so the code being written is visible
+whether or not the run is confirmed. The `edit_file` confirmation prompt
+then carries just the path.
+
+On a real terminal the REPL sets a scroll region covering everything but
+the footer, in the normal buffer so terminal scrollback keeps working. The
+transcript scrolls inside the region — including when you scroll up to read
+old messages — while the footer stays pinned to the bottom. The footer is
+the status bar on the last row with the input box above it: a `╭─╮`/`╰─╯`
+frame around the `❯ ` prompt line (`src/inputbox.ts`). The input wraps hard
+at the box's text width (terminal columns minus the frame, prompt and
+margins), so the echo and the redraw always agree on line breaks; the frame
+grows upward as the text wraps and shrinks back on submit. Every keystroke
+redraws the whole footer in place — the erase zone starts at the higher of
+the old and new frame top, so a shrunken box leaves no remnant.
+
+When the input starts with `/`, autocomplete hints ride above the frame
+(`src/commands.ts` + `hintRows` in `src/inputbox.ts`): the command list
+filtered by prefix, so `/` shows all four commands, `/c` narrows to
+`/clear`, and the hint stays up while `/session`'s argument is typed. The
+hints share the frame's erase zone and never climb past the first row, so
+they leave no remnant when they vanish.
+
+On submit the message is promoted into a green `❯` bubble at the *end of the
+transcript* (`endRow`, recorded after each turn) — the cursor itself lives
+in the box, so the bubble no longer depends on where the echo landed. The
+response then streams from the row below the bubble. During a turn the
+keystroke redraw is suspended (the cursor belongs to the transcript, and
+typed-ahead input echoes into the flow); the box redraws empty when a line
+is submitted. When stdout isn't a TTY (pipes, tests) readline emits no
+keypress events, so the box is drawn once per prompt and the frame anchors
+to a phantom 24 rows. The bar shows: model, mode (`confirm`/`yolo`), a
+context-usage bar measured against the compaction threshold, session token
+total, the last turn's in/out delta, and message count — parts are dropped
+by lowest priority so the bar always fits one line (a wrapped bar would
+break the erase-in-place rendering). Tool calls print a dim `⚙ tool brief`
+line as they happen.
+
+Anchoring uses a cursor tracker (`src/ui.ts`) that follows row/col through
+every write, including escape sequences — no cursor-position round-trips
+through stdin (which would collide with readline input). All writes, mine
+and readline's echo alike, go through a tracked stdout wrapper — which has
+to report `isTTY`, or readline never emits the keypress events the redraw
+listens for. The rendering positions the footer with absolute line jumps
+(`\x1b[{row}d`, which the tracker follows), so the footer never lingers in
+the transcript. The tracker treats a wrapped line and a newline at the
+region bottom the same way — the region scrolls and the cursor stays put —
+so a long streamed answer can never drift below the region into the footer.
+Colors respect `NO_COLOR` and switch off automatically when
+stdout isn't a TTY.
+
+Known rough edges: readline tracks cursor position against the terminal
+width, not the box's text width, so history recall (↑/↓) on a wrapped line
+can land the cursor off; and the box width is fixed at startup, so a resize
+redraws at the old width until the next prompt.
+
+## Context compaction
+
+Before each model call, if the context is estimated (chars/4) at or over
+`compactAt` tokens (default 64k; `--compact-at` or `AGENT_COMPACT_AT`), older
+messages are summarized (`src/compact.ts`). This also happens in the middle of
+a turn. Recent messages up to half the limit stay as they are, and so do the
+current request and the latest tool step. Tool calls are never split from
+their results. The summarizer gets a plain-text transcript with long tool
+output shortened to its start and end.
+
+If the server says the context is too long, darts compacts once and retries, so
+a model with a smaller window still works. Set the limit below the model's
+window to avoid that failed call. A failed summary falls back to the full
+history and isn't retried in that run. The summary goes inside the one system
+message, because some chat templates reject a second.
+
+## Project instructions
+
+The system prompt (`src/prompt.ts`) adds the working directory, platform and
+date, then `~/.darts/AGENTS.md` and every `AGENTS.md` from the git root down to
+cwd, most specific last. Files are re-read each turn. Outside a git repo only
+cwd is checked.
+
+## Trust
+
+Plugins and MCP servers run code at startup, so darts first lists them and asks
+(`src/trust.ts`). A yes is stored in `~/.darts/trusted.json` with a hash of
+`.mcp.json` and the files directly in `plugins/`; a change asks again. Scripts
+that an MCP command points to are not hashed. Without a terminal nothing is
+loaded unless `--trust` is passed. `--yolo` does not imply trust.
+
+## Sessions
+
+The REPL persists history to `.darts/session.json` after every turn. Each run
+starts with a fresh (empty) context — a saved conversation is only loaded
+when asked for: `/session` lists the sessions, `/session <name>` loads one
+(`'default'` is the unnamed session; named ones live in
+`.darts/sessions/<name>.json`). The active session's name is remembered
+across restarts in `.darts/current`, but its messages stay on disk until
+loaded. Switching only saves the outgoing history when it is non-empty, so
+a fresh start never overwrites a saved session. `/clear` wipes the active
+session; single-shot mode is stateless. Stored history excludes the system
+prompt (re-prepended each run).
+
+## Testing
+
+`npm test` runs the suite with Node's built-in test runner (`node:test`) via
+tsx — no test framework dependency. One test file per module (SRP): config,
+tools, registry, loop, session, client. The CLI is tested end-to-end: spawned
+processes talk to a mock HTTP server that scripts model responses, covering
+tool dispatch, confirmation gates, EOF handling, session save/load, and plugin
+loading. Tests live in `test/`; the base tsconfig type-checks `src` + `test`,
+while `tsconfig.build.json` emits only `src` to `dist`.
+
+## Plugins
+
+Anything in `plugins/` (cwd) matching `.ts` / `.mts` / `.js` / `.mjs` is
+auto-loaded at startup once the folder is trusted. Each file default-exports a tool, or an array of
+tools; `name`, `description`, and `execute` are required (`parameters` is
+optional — an empty schema is filled in). Plugins load after the built-ins,
+so a plugin can override a built-in by name (warning to stderr). Tools need
+confirmation unless they set `autoApprove: true`. An optional `icon` (an
+emoji, say) replaces the ⚙ on the tool's line; escape sequences and control
+characters are stripped and it is cut to four characters. `.ts` plugins need a TS
+runtime (`npm start` runs via tsx); the built `darts` runs plain node, so
+`.js` / `.mjs` is the portable plugin format. Broken plugins (syntax errors,
+invalid exports) are skipped with a warning — the agent still starts.
+See `plugins/example.js`.

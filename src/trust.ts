@@ -1,0 +1,83 @@
+// Plugins and MCP servers are code the repo runs the moment darts starts, so
+// a folder has to be trusted first. Trust is tied to a hash of that code: a
+// change (say, from a git pull) asks again.
+
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { loadMcpConfig } from './mcp.js';
+import { PLUGIN_EXTENSIONS } from './registry.js';
+
+export interface RepoCode {
+  /** one printable line per plugin file or server command */
+  items: string[];
+  hash: string;
+}
+
+// Repo-controlled text goes to the terminal: escape codes could hide a line.
+function printable(s: string): string {
+  return s.replace(/[\p{Cc}\p{Cf}]/gu, '?');
+}
+
+/** What this folder would run at startup, or null when there is nothing. */
+export async function findRepoCode(cwd: string): Promise<RepoCode | null> {
+  const hash = createHash('sha256');
+  const add = (label: string, data: string | Buffer): void => {
+    hash.update(`${label}\0${data.length}\0`).update(data);
+  };
+  const items: string[] = [];
+
+  const dir = path.join(cwd, 'plugins');
+  const names = await readdir(dir).catch(() => [] as string[]);
+  for (const name of names.sort()) {
+    if (PLUGIN_EXTENSIONS.has(path.extname(name))) items.push(printable(`plugin plugins/${name}`));
+    // every file counts, since a plugin can import its neighbours
+    add(name, await readFile(path.join(dir, name)).catch(() => ''));
+  }
+
+  const servers = await loadMcpConfig(cwd);
+  for (const [name, cfg] of Object.entries(servers ?? {})) {
+    if (typeof cfg?.url === 'string' && cfg.url) {
+      // the url itself is safe to show; header and token values may be secrets
+      const env = Object.keys(cfg.headers ?? {});
+      const sets = env.length > 0 ? ` (sets ${env.join(', ')})` : '';
+      const auth = typeof cfg.token === 'string' ? ' (token)' : '';
+      items.push(printable(`mcp ${name}: ${cfg.url}${sets}${auth}`));
+      continue;
+    }
+    if (typeof cfg?.command !== 'string') continue;
+    const args = Array.isArray(cfg.args) ? cfg.args : [];
+    // names only: the values may be secrets
+    const env = Object.keys(cfg.env ?? {});
+    const sets = env.length > 0 ? ` (sets ${env.join(', ')})` : '';
+    items.push(printable(`mcp ${name}: ${[cfg.command, ...args].join(' ')}${sets}`));
+  }
+  add('.mcp.json', JSON.stringify(servers));
+
+  return items.length > 0 ? { items, hash: hash.digest('hex') } : null;
+}
+
+function trustFile(home: string): string {
+  return path.join(home, '.darts', 'trusted.json');
+}
+
+async function readTrusted(home: string): Promise<Record<string, string>> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(trustFile(home), 'utf8'));
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function isTrusted(cwd: string, code: RepoCode, home = os.homedir()): Promise<boolean> {
+  return (await readTrusted(home))[await realpath(cwd)] === code.hash;
+}
+
+export async function rememberTrust(cwd: string, code: RepoCode, home = os.homedir()): Promise<void> {
+  const trusted = await readTrusted(home);
+  trusted[await realpath(cwd)] = code.hash;
+  await mkdir(path.dirname(trustFile(home)), { recursive: true });
+  await writeFile(trustFile(home), JSON.stringify(trusted, null, 2) + '\n', { mode: 0o600 });
+}

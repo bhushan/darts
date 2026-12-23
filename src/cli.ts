@@ -1,0 +1,1052 @@
+#!/usr/bin/env node
+import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
+import { spawn } from 'node:child_process';
+import type { SpawnOptions } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import { loadSettings } from './config.js';
+import { createClient } from './client.js';
+import { builtinTools, killRunningCommands } from './tools.js';
+import { createRegistry } from './registry.js';
+import { loadMcpTools } from './mcp.js';
+import { runAgent } from './loop.js';
+import { buildSystemPrompt, findInstructions } from './prompt.js';
+import { findRepoCode, isTrusted, rememberTrust } from './trust.js';
+import type { RepoCode } from './trust.js';
+import type { AgentResult } from './loop.js';
+import {
+  loadSession,
+  saveSession,
+  clearSession,
+  listSessions,
+  loadCurrent,
+  saveCurrent,
+} from './session.js';
+import type { RunContext, Settings } from './types.js';
+import { colors, buildStatusBar, toolLine, userBubble, CursorTracker } from './ui.js';
+import { MarkdownRenderer } from './markdown.js';
+import { Spinner } from './spinner.js';
+import { editDiff, writePreview } from './diff.js';
+import {
+  boxTextWidth,
+  wrapInput,
+  boxTop,
+  boxContentRow,
+  boxBottom,
+  cursorInBox,
+  boxGeometry,
+  hintRows,
+  promptMark,
+  queuedRows,
+  takeQueued,
+} from './inputbox.js';
+import { loadInputHistory, saveInputHistory, HISTORY_SIZE } from './history.js';
+import { REPL_COMMANDS, filterCommands } from './commands.js';
+import { cleanOutput, scriptCommand, shellNote } from './shell.js';
+import { confirmKey, confirmLine } from './confirm.js';
+import { Transcript, LIVE_MARK } from './transcript.js';
+import type { LiveLine } from './transcript.js';
+import type { StatusBarState } from './ui.js';
+
+const require = createRequire(import.meta.url);
+const pkg = require('../package.json') as { version: string };
+
+function printHelp(): void {
+  const commands = REPL_COMMANDS.map((c) => `  ${c.name.padEnd(27)}${c.help}`).join('\n');
+  console.log(`darts — a minimal coding agent
+
+Usage:
+  darts                        interactive REPL (starts fresh; /session loads a saved one)
+  darts "task"                 single-shot
+  darts --fresh                start a new session, ignoring the saved one
+  darts --yolo                 skip write/bash confirmations
+  darts --model <name>         model (env: AGENT_MODEL)
+  darts --max-turns <n>        turn cap (default 25, env: AGENT_MAX_TURNS)
+  darts --compact-at <n>       summarize older messages past n tokens (default 64000)
+  darts --trust                run this folder's plugins and MCP servers without asking
+
+REPL commands:
+${commands}
+
+The status bar sticks to the bottom above the input while the transcript
+scrolls. Model output streams live; the box stays live too — lines typed
+mid-turn queue up. Esc or Ctrl-C interrupts the running turn: the model
+keeps what it did so far, and the queued lines go next as one message, so
+you can steer it. At the prompt, Ctrl-C clears the input box. Quit with /exit or Ctrl-D.
+
+!<command> runs a shell command in the terminal; it can ask for input
+(a sudo password, a y/n). What it prints is shared with the model; what
+you type into it is not.
+
+Config (first match wins per variable):
+  shell env > nearest .env (walking up) > ~/.darts/.env
+  OPENAI_BASE_URL  OPENAI_API_KEY  AGENT_MODEL  AGENT_COMPACT_AT  AGENT_MAX_TURNS
+  EXA_API_KEY      optional: higher limits for web_search (free without)
+
+Instructions: ~/.darts/AGENTS.md, then AGENTS.md from the repo root down to here.
+
+MCP servers: entries in ~/.darts/.mcp.json (every folder) and ./.mcp.json, e.g.
+  { "mcpServers": { "myserver": { "command": "node", "args": ["server.js"] } } }
+Remote servers connect over streamable HTTP with a url instead of a command:
+  { "mcpServers": { "brain": { "url": "https://example.com/mcp" } } }
+Header or token values may reference env vars: "Bearer \${MY_TOKEN}". A 401
+opens the browser once; tokens are cached in ~/.darts/mcp-auth/. A server
+without client registration needs "clientId" (and "clientSecret",
+"callbackPort") from the client you registered with it.
+Each server's tools are exposed as <server>__<tool>. darts asks before it runs
+a folder's plugins/ or MCP servers, and again when they change.`);
+}
+
+// Asked before the UI starts, with its own short-lived readline. Anything
+// but a yes, including Ctrl-D, means no.
+async function askTrust(cwd: string, code: RepoCode): Promise<boolean> {
+  console.log(`This folder wants to run code when darts starts:\n  ${cwd}\n`);
+  for (const item of code.items) console.log(`  - ${item}`);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  rl.on('SIGINT', () => process.exit(130));
+  const answer = await Promise.race([
+    rl.question('\nOnly say yes if you trust it. Run it, now and until it changes? [y/N] '),
+    new Promise<string>((resolve) => rl.once('close', () => resolve(''))),
+  ]);
+  rl.close();
+  return /^y(es)?$/i.test(answer.trim());
+}
+
+async function mayRunRepoCode(settings: Settings, code: RepoCode): Promise<boolean> {
+  if (settings.trust || (await isTrusted(settings.cwd, code))) return true;
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  if (!(await askTrust(settings.cwd, code))) return false;
+  await rememberTrust(settings.cwd, code);
+  return true;
+}
+
+async function main(): Promise<void> {
+  let config: ReturnType<typeof loadSettings>;
+  try {
+    config = loadSettings(process.argv.slice(2));
+  } catch (err) {
+    console.error(`darts: ${(err as Error).message}`);
+    process.exit(1);
+  }
+  const { settings, prompt, help, version } = config;
+
+  if (help) {
+    printHelp();
+    return;
+  }
+  if (version) {
+    console.log(pkg.version);
+    return;
+  }
+
+  if (!settings.apiKey) {
+    console.error('OPENAI_API_KEY is not set.');
+    process.exit(1);
+  }
+
+  const client = createClient(settings);
+  const registry = createRegistry(builtinTools);
+  const repoCode = await findRepoCode(settings.cwd);
+  const runRepoCode = repoCode !== null && (await mayRunRepoCode(settings, repoCode));
+  const pluginTools = runRepoCode ? await registry.loadPlugins(path.join(settings.cwd, 'plugins')) : [];
+
+  const p = colors;
+  const track = new CursorTracker();
+  // Row of the animating spinner line (see below); 0 = nothing live.
+  let liveRow = 0;
+  // Route every write (ours and readline's echo) through the tracker so the
+  // rendered cursor position is always known exactly.
+  const tracked = new Writable({
+    write(chunk, _enc, cb) {
+      process.stdout.write(chunk);
+      const before = track.scrolls;
+      track.write(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+      // output that scrolled the region moved the live line up with it
+      const scrolled = track.scrolls - before;
+      if (scrolled > 0 && liveRow) liveRow = liveRow > scrolled ? liveRow - scrolled : 0;
+      cb();
+    },
+  });
+  Object.defineProperty(tracked, 'columns', { get: () => process.stdout.columns });
+  Object.defineProperty(tracked, 'rows', { get: () => process.stdout.rows });
+  // readline only emits keypress events for terminal-ish output; the box
+  // redraw listens for them, so the wrapper has to look like a TTY.
+  Object.defineProperty(tracked, 'isTTY', { get: () => Boolean(process.stdout.isTTY) });
+  const out = (text: string): void => {
+    tracked.write(text);
+  };
+  // The transcript end: everything below the footer writes here first, so
+  // the terminal cursor can stay in the input box (typing stays visible
+  // while the agent works) without the transcript losing its place.
+  let tRow = 1;
+  let tCol = 1;
+  // Where the cursor rests in the input box; set by drawFooter once it exists.
+  let boxCursor: { row: number; col: number } | null = null;
+  const park = (): void => {
+    if (!boxCursor || (track.row === boxCursor.row && track.col === boxCursor.col)) return;
+    out(`\x1b[${boxCursor.row}d\r`);
+    if (boxCursor.col > 1) out(`\x1b[${boxCursor.col - 1}C`);
+  };
+  const jump = (): void => {
+    if (track.row === tRow && track.col === tCol) return;
+    out(`\x1b[${tRow}d\r`);
+    if (tCol > 1) out(`\x1b[${tCol - 1}C`);
+  };
+  // Everything the transcript shows, to draw it again after a resize.
+  const transcript = new Transcript(
+    undefined,
+    '✅',
+    (src, closed, width) => {
+      const r = new MarkdownRenderer(p, () => width);
+      return r.push(src) + (closed ? r.flush() : '');
+    },
+    '❌',
+  );
+  const outT = (text: string): void => {
+    jump();
+    if (text) {
+      out(text);
+      transcript.add(text);
+    }
+    tRow = track.row;
+    tCol = track.col;
+    park(); // the cursor always rests in the input box
+  };
+  // Model output: drawn through the markdown renderer, and kept as source
+  // so a resize can lay it out again for the new width.
+  const outMd = (delta: string): void => {
+    const text = md.push(delta);
+    jump();
+    if (text) out(text);
+    tRow = track.row;
+    tCol = track.col;
+    park();
+    transcript.markdown(delta);
+  };
+  const flushMd = (): void => {
+    const text = md.flush();
+    jump();
+    if (text) out(text);
+    tRow = track.row;
+    tCol = track.col;
+    park();
+    transcript.closeMarkdown();
+  };
+  // Start from a clean slate: home the cursor and clear the visible screen
+  // (scrollback is kept, so the pre-darts shell history stays reachable).
+  out('\x1b[H\x1b[2J');
+  const md = new MarkdownRenderer(p, () => track.columns); // tables fit the terminal
+  const boxLabel = path.basename(settings.cwd);
+  let lastBoxTop = 0;
+  // The footer machinery (rows, region, drawFooter) is only built for the
+  // REPL; until it exists, submitted lines must not trigger a redraw — in
+  // single-shot mode stdin can arrive mid-turn, before any box exists.
+  let footerLive = false;
+
+  // MCP servers connect after the clear so their status lines are visible
+  // (a console.error here used to be erased by the screen clear).
+  // ~/.darts/.mcp.json is the user's own and always loads; the folder's
+  // .mcp.json only once the folder is trusted.
+  const mcp = await loadMcpTools(settings.cwd, {
+    log: (line) => outT(p.dim(line) + '\n'),
+    globalDir: path.join(os.homedir(), '.darts'),
+    folder: runRepoCode,
+  });
+  registry.registerAll(mcp.tools, 'mcp');
+
+  if (repoCode && !runRepoCode) {
+    outT(p.dim(`not loaded, folder not trusted (use --trust): ${repoCode.items.join(', ')}`) + '\n');
+  }
+  const instructions = await findInstructions(settings.cwd);
+  if (instructions.length > 0) {
+    const names = instructions.map((f) => {
+      const rel = path.relative(settings.cwd, f.path);
+      return f.path.startsWith(os.homedir()) && rel.startsWith('..')
+        ? `~${f.path.slice(os.homedir().length)}`
+        : rel;
+    });
+    outT(p.dim(`instructions: ${names.join(', ')}`) + '\n');
+  }
+  if (pluginTools.length > 0) {
+    outT(p.dim(`plugins loaded: ${pluginTools.map((t) => t.name).join(', ')}`) + '\n');
+  }
+  if (mcp.servers.length > 0) {
+    outT(
+      p.dim(
+        `mcp tools: ${mcp.servers.join(', ')} (${mcp.tools.length} tool${mcp.tools.length === 1 ? '' : 's'})`,
+      ) + '\n',
+    );
+  }
+
+  // readline's echo is suppressed: the box redraws rl.line on every
+  // keypress in both modes, so echo would double-render — and during a
+  // turn it would scatter typed characters across the transcript.
+  const sink = new Writable({ write(_chunk, _enc, cb) { cb(); } });
+  // The sink isn't a TTY, so readline must be told it is on a terminal;
+  // otherwise it skips raw mode and never emits the keypresses the box needs.
+  const rl = createInterface({
+    input: process.stdin,
+    output: sink,
+    terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    // the up arrow reaches messages from earlier runs in this folder
+    history: loadInputHistory(settings.cwd),
+    historySize: HISTORY_SIZE,
+    removeHistoryDuplicates: true,
+  });
+  rl.on('history', (h: string[]) => {
+    saveInputHistory(settings.cwd, h).catch(() => {}); // a read-only folder just forgets
+  });
+
+  // Buffer lines so input arriving while the agent works isn't dropped,
+  // and EOF (Ctrl-D or end of pipe) resolves to null instead of throwing.
+  const lineQueue: string[] = [];
+  let pending: ((line: string | null) => void) | null = null;
+  let closed = false;
+
+  rl.on('line', (line) => {
+    // enter on the Yes/No toggle: the keypress handler answers it
+    if (confirming) return;
+    if (pending) {
+      const resolve = pending;
+      pending = null;
+      resolve(line);
+    } else if (rl.terminal && line.trim() === '/yolo') {
+      // a mode switch, not a message: it applies at once, even to the
+      // running turn's next tool call (the registry reads settings.yolo live)
+      toggleYolo();
+    } else if (line.trim() !== '' || !rl.terminal) {
+      lineQueue.push(line); // typed mid-turn: runs once the turn ends
+    }
+    // Submitted: the box redraws with the (now empty) input line.
+    if (footerLive) drawFooter();
+  });
+  rl.on('close', () => {
+    closed = true;
+    if (pending) {
+      const resolve = pending;
+      pending = null;
+      resolve(null);
+    }
+  });
+
+  // Flip confirmations; the status bar shows the new mode right away.
+  function toggleYolo(): void {
+    settings.yolo = !settings.yolo;
+    outT(
+      (settings.yolo
+        ? p.yellow('yolo on: file writes and commands run without asking')
+        : p.dim('yolo off: darts asks before file writes and commands')) + '\n',
+    );
+    if (footerLive) drawFooter();
+  }
+
+  // `fresh` skips lines typed before the question was shown.
+  const ask = (promptText: string, fresh = false): Promise<string | null> => {
+    if (promptText) outT(promptText);
+    if (!fresh && lineQueue.length > 0) return Promise.resolve(lineQueue.shift()!);
+    if (closed) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      pending = resolve;
+    });
+  };
+
+  // Ctrl-C: during a turn, cancel it; at the prompt, exit (a signal, or a
+  // piped run). In the REPL on a terminal, Ctrl-C at the prompt clears the
+  // input box instead (see the rl SIGINT handler below).
+  let active: AbortController | null = null;
+  // set while a !command owns the terminal: its Ctrl-C is the command's
+  let shellRunning = false;
+  // The Yes/No toggle waiting for an answer. `line` and `cursor` hold the
+  // input box as it was: keys pressed on the toggle must not change it.
+  let confirming: { choice: boolean; line: string; cursor: number; resolve: (yes: boolean) => void } | null = null;
+  const onSigint = () => {
+    if (shellRunning) return;
+    if (confirming) finishConfirm(false);
+    if (active) {
+      active.abort();
+      // mid-turn, only a confirmation waits for a line: cancelling declines it
+      if (pending) {
+        const resolve = pending;
+        pending = null;
+        resolve(null);
+      }
+    } else {
+      out('\x1b[r'); // no-op when no scroll region was set (single-shot)
+      out('\n');
+      rl.close();
+    }
+  };
+  rl.on('SIGINT', () => {
+    if (active || !footerLive || !rl.terminal) {
+      onSigint();
+      return;
+    }
+    // end of line, then delete back to its start: the box empties, darts stays
+    rl.write('', { ctrl: true, name: 'e' });
+    rl.write('', { ctrl: true, name: 'u' });
+    drawFooter();
+  });
+  process.on('SIGINT', onSigint);
+  // Commands run in their own process groups, so they don't get the
+  // terminal's signals; take them down with us.
+  process.on('exit', killRunningCommands);
+  process.on('SIGTERM', () => process.exit(143));
+  process.on('SIGHUP', () => process.exit(129));
+
+  const drawConfirm = (): void => {
+    if (!confirming) return;
+    // the toggle sits at the transcript end without becoming part of it
+    jump();
+    out(`\r\x1b[2K${confirmLine(confirming.choice, p, track.columns)}`);
+    park();
+  };
+  function finishConfirm(yes: boolean): void {
+    if (!confirming) return;
+    const { resolve } = confirming;
+    confirming = null;
+    jump();
+    out('\r\x1b[2K');
+    outT(`Run? ${yes ? 'Yes' : 'No'}\n`);
+    if (footerLive) drawFooter();
+    resolve(yes);
+  }
+
+  const ctx: RunContext = {
+    settings,
+    confirm: async (action, preview) => {
+      flushMd();
+      if (footerLive && rl.terminal) {
+        // a Yes/No toggle on No: arrows and enter, or y / n
+        outT(`\n${action}: ${preview}\n`);
+        return new Promise<boolean>((resolve) => {
+          confirming = { choice: false, line: rl.line, cursor: rl.cursor, resolve };
+          drawConfirm();
+          drawFooter();
+        });
+      }
+      // On a terminal, a message queued mid-turn ("yes, and also...") must not
+      // approve a command its author never saw. Piped answers arrive early.
+      const typed = Boolean(process.stdin.isTTY);
+      const answer = await ask(`\n${action}: ${preview}\nRun? [y/N] `, typed);
+      // readline's echo is off, so print the answer (and end the line) here
+      outT(`${answer?.trim() ?? ''}\n`);
+      return answer !== null && /^y/i.test(answer.trim());
+    },
+  };
+
+  // ---- spinner / live line ----
+  // While a turn runs, one "live" line animates: the thinking line before
+  // the first output, then each tool line while its tool runs. The line is
+  // frozen by whatever comes next (a delta replaces or drops below it, the
+  // next tool call stacks below it, the turn ends). A clock joins the line
+  // after a few seconds, so a slow tool reads as "still running" instead
+  // of "frozen".
+  const isTTY = Boolean(process.stdout.isTTY);
+  const sp = new Spinner();
+  let spinnerTimer: NodeJS.Timeout | null = null;
+  let liveLine: LiveLine | null = null; // the live tool line, as the transcript keeps it
+  // done: a check; declined: the user said no, a red cross
+  let liveKind: 'thinking' | 'tool' | 'done' | 'declined' = 'thinking';
+  let liveText = '';
+  let liveStart = 0;
+
+  const drawLive = (): void => {
+    // a finished tool call swaps the spinner frame for ✅, a declined one for ❌
+    const ended = liveKind === 'done' || liveKind === 'declined';
+    const icon = liveKind === 'done' ? '✅' : liveKind === 'declined' ? '❌' : p.cyan(p.bold(sp.frame()));
+    const secs = Math.floor((Date.now() - liveStart) / 1000);
+    const clock = !ended && secs >= 5 ? p.dim(` ${secs}s`) : '';
+    // Redraw in place on the line's own row; appending at the transcript end
+    // would print a second copy beside the first.
+    out(`\x1b[${liveRow}d\r\x1b[2K${icon} ${liveText}${clock}`);
+    // The transcript ends after this line unless output (an edit diff) has
+    // already moved below it.
+    if (tRow === liveRow) tCol = track.col;
+    park();
+  };
+
+  const startThinking = (): void => {
+    liveKind = 'thinking';
+    liveText = p.dim('thinking');
+    liveStart = Date.now();
+    jump();
+    liveRow = track.row;
+    drawLive();
+  };
+
+  const startToolLine = (name: string, args: Record<string, unknown>): void => {
+    jump();
+    if (liveRow && liveKind === 'thinking') {
+      out(`\x1b[${liveRow}d\r\x1b[2K`); // the tool line takes over the thinking row
+    } else if (liveRow && track.row === liveRow) {
+      out('\n'); // the cursor is still on the previous tool line
+      transcript.add('\n');
+    }
+    tRow = track.row;
+    tCol = track.col;
+    liveRow = track.row;
+    liveKind = 'tool';
+    liveText = toolLine(name, args, p, registry.get(name)?.icon);
+    liveStart = Date.now();
+    if (isTTY) {
+      liveLine = transcript.live(liveText);
+      drawLive();
+    } else outT(liveText + '\n');
+  };
+
+  const freezeLiveForDelta = (): void => {
+    if (!liveRow) return;
+    jump();
+    if (liveKind === 'thinking') {
+      outT(`\x1b[${liveRow}d\r\x1b[2K`); // the delta replaces the thinking line
+    } else if (track.row === liveRow) {
+      outT('\n'); // drop below the frozen tool line
+    }
+    liveRow = 0;
+  };
+
+  const tickSpinner = (): void => {
+    if (!liveRow || liveKind === 'done' || liveKind === 'declined') return;
+    const savedRow = track.row;
+    const savedCol = track.col;
+    sp.next();
+    drawLive();
+    out(`\x1b[${savedRow}d\r`);
+    if (savedCol > 1) out(`\x1b[${savedCol - 1}C`);
+  };
+
+  const endOfStream = (answer: string): void => {
+    if (answer.length > 0 && !answer.endsWith('\n')) outT('\n');
+  };
+
+  const runTurn = async (
+    text: string,
+    prior: ChatCompletionMessageParam[],
+  ): Promise<AgentResult> => {
+    active = new AbortController();
+    if (isTTY) {
+      sp.reset();
+      startThinking();
+      spinnerTimer = setInterval(tickSpinner, 100);
+    }
+    try {
+      return await runAgent({
+        client,
+        settings,
+        ctx,
+        prompt: text,
+        registry,
+        history: prior,
+        // re-read every turn, so edits to AGENTS.md apply at once
+        systemPrompt: buildSystemPrompt(settings.cwd, await findInstructions(settings.cwd)),
+        signal: active.signal,
+        onCompact: () => {
+          freezeLiveForDelta();
+          outT(p.dim('summarizing earlier messages to free up context') + '\n');
+          if (isTTY) startThinking();
+        },
+        onDelta: (t) => {
+          freezeLiveForDelta();
+          outMd(t);
+        },
+        onTool: (name, args) => {
+          flushMd();
+          startToolLine(name, args);
+          if (name === 'edit_file') {
+            if (isTTY) outT('\n'); // the diff sits below the live tool line
+            for (const line of editDiff(
+              String(args.old_string ?? ''),
+              String(args.new_string ?? ''),
+              8,
+              p,
+            )) {
+              outT(line + '\n');
+            }
+          }
+          if (name === 'write_file') {
+            if (isTTY) outT('\n'); // the preview sits below the live tool line
+            for (const line of writePreview(String(args.content ?? ''), 8, p)) {
+              outT(line + '\n');
+            }
+          }
+        },
+        onToolDone: (_name, result) => {
+          if (!liveRow) return;
+          // swap the spinner frame for a green check, then put the cursor
+          // back where it was (below an edit diff, or on the tool line)
+          const savedRow = track.row;
+          const savedCol = track.col;
+          liveKind = result.declined ? 'declined' : 'done';
+          if (liveLine) {
+            liveLine.done = true;
+            liveLine.declined = result.declined;
+          }
+          drawLive();
+          out(`\x1b[${savedRow}d\r`);
+          if (savedCol > 1) out(`\x1b[${savedCol - 1}C`);
+        },
+      });
+    } finally {
+      active = null;
+      if (spinnerTimer) {
+        clearInterval(spinnerTimer);
+        spinnerTimer = null;
+      }
+      if (liveRow && liveKind === 'thinking') outT(`\x1b[${liveRow}d\r\x1b[2K`);
+      liveRow = 0;
+      if (liveLine) liveLine.done = true; // a cancelled tool line stays in the record
+      liveLine = null;
+    }
+  };
+
+  // Why a turn ended without an answer; the text never went through onDelta.
+  const reportEnd = (result: AgentResult): void => {
+    if (result.error !== undefined) outT(`\n${p.red(`[error] ${result.error}`)}\n`);
+    else if (result.stopped) outT(`\n${p.red(result.answer)}\n`);
+    else endOfStream(result.answer);
+  };
+
+  if (prompt) {
+    const result = await runTurn(prompt, []);
+    flushMd();
+    if (result.cancelled) outT(`\n${p.red('[cancelled]')}\n`);
+    else reportEnd(result);
+    if (result.cancelled || result.stopped || result.error !== undefined) process.exitCode = 1;
+    await mcp.close();
+    rl.close();
+    return;
+  }
+
+  // ---- REPL ----
+  // On a real terminal: a scroll region covering everything but the
+  // footer, in the normal buffer so terminal scrollback keeps working.
+  // The transcript scrolls inside the region; the status bar + input
+  // stay pinned to the bottom.
+  let rows = process.stdout.rows ?? 0;
+  const regionFlow = Boolean(process.stdout.isTTY) && rows > 4;
+  // The footer block (status bar + input box) anchors to these rows; when
+  // the terminal reports none (piped output) fall back to a phantom 24.
+  const anchorRows = (): number => (rows > 0 ? rows : 24);
+  if (regionFlow) {
+    out(`\x1b[1;${rows - 4}r`);
+    track.setRegionBottom(rows - 4);
+    // A resize reflows the screen, so the rows darts remembers are wrong:
+    // clear it and draw the transcript's tail and the footer again. Bursts of
+    // resize events (a window being dragged) redraw once they settle.
+    let resizeTimer: NodeJS.Timeout | null = null;
+    process.on('SIGWINCH', () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        if (shellRunning) resizePending = true; // the command owns the screen
+        else redrawAll();
+      }, 40);
+    });
+  }
+
+  let resizePending = false;
+  const redrawAll = (): void => {
+    resizePending = false;
+    const r = process.stdout.rows ?? 0;
+    if (r <= 4) return;
+    rows = r;
+    track.setColumns(process.stdout.columns ?? 0);
+    const regionBottom = rows - 4;
+    out('\x1b[r\x1b[H\x1b[2J');
+    out(`\x1b[1;${regionBottom}r`); // homes the cursor
+    track.setRegionBottom(regionBottom);
+    track.moveTo(1, 1);
+    lastBoxTop = 0;
+    const wasThinking = liveRow !== 0 && liveKind === 'thinking';
+    liveRow = 0;
+    // one row stays free for a toggle or thinking line at the end
+    const { text } = transcript.tail(track.columns, regionBottom - 1);
+    const mark = text.indexOf(LIVE_MARK);
+    if (mark === -1) out(text);
+    else {
+      out(text.slice(0, mark));
+      liveRow = track.row;
+      out(text.slice(mark + 1));
+    }
+    tRow = track.row;
+    tCol = track.col;
+    if (liveRow) drawLive();
+    if (wasThinking) {
+      liveRow = tRow;
+      drawLive();
+    }
+    if (footerLive) drawFooter();
+    drawConfirm();
+  };
+
+  const banner = `${p.bold('darts ready')} ${p.dim(`(${settings.model}, ${settings.yolo ? 'yolo' : 'confirm on'}) — commands: ${REPL_COMMANDS.map((c) => c.name).join(', ')} · ${path.basename(settings.cwd)}`)}`;
+
+  let sessionTokens = 0;
+  let lastIn: number | undefined;
+  let lastOut: number | undefined;
+  // The active session: '' is the default (.darts/session.json), otherwise a
+  // named one under .darts/sessions/. The name is remembered across restarts
+  // via .darts/current, but the context always starts empty — /session <name>
+  // is the only way to load a saved conversation.
+  let currentName = loadCurrent(settings.cwd);
+  let history: ChatCompletionMessageParam[] = [];
+
+  const uiState = (): StatusBarState => ({
+    model: settings.model,
+    yolo: settings.yolo,
+    historyTokens: Math.ceil(JSON.stringify(history).length / 4),
+    compactAt: settings.compactAt,
+    sessionTokens,
+    lastIn,
+    lastOut,
+    messages: history.length,
+  });
+
+  // Footer: the status bar pinned to the last row, the input box above it.
+  // The box grows upward as the input wraps; everything redraws in place so
+  // the transcript above never moves. Piped runs get the phantom 24 rows.
+  const drawFooter = (): void => {
+    const bottom = anchorRows();
+    const width = track.columns;
+    const { mark, text: shown } = promptMark(rl.line);
+    const lines = wrapInput(shown, boxTextWidth(width));
+    const geo = boxGeometry(bottom - 1, lines.length);
+    // Command hints ride above the box while the input starts with '/';
+    // they never climb past the first terminal row.
+    // Queued messages sit right above the box, command hints above them.
+    let hints = [...hintRows(filterCommands(rl.line), width, p), ...queuedRows(lineQueue, width, p, active !== null)];
+    if (hints.length > geo.topRow - 1) hints = hints.slice(hints.length - Math.max(0, geo.topRow - 1));
+    const topRow = geo.topRow - hints.length;
+    // In the region flow the transcript's scroll region ends right above the
+    // footer, so hints and a wrapped input never draw over (and then erase)
+    // transcript lines. A taller footer first scrolls the transcript up to
+    // make room; the lines go to scrollback, not into the void.
+    if (regionFlow && track.regionBottom !== topRow - 1) {
+      const newBottom = topRow - 1;
+      const need = tRow - newBottom;
+      if (need > 0) {
+        out(`\x1b[${track.regionBottom}d\r${'\n'.repeat(need)}`);
+        tRow -= need;
+      }
+      out(`\x1b[1;${newBottom}r`); // homes the cursor
+      track.setRegionBottom(newBottom);
+      track.moveTo(1, 1);
+    }
+    // Erase from the higher of the old and new footer top so a shrunken box
+    // (or vanished hints) clears its remnant; rows above the old top belong
+    // to the transcript and stay untouched.
+    const zone = regionFlow ? bottom - 3 : topRow;
+    const eraseFrom = Math.max(1, Math.min(lastBoxTop || zone, topRow));
+    out(`\x1b[${eraseFrom}d\r\x1b[0J`);
+    out(`\x1b[${bottom}d\r\x1b[2K${buildStatusBar(uiState(), p, width)}`);
+    for (let i = 0; i < hints.length; i++) {
+      out(`\x1b[${topRow + i}d\r\x1b[2K${hints[i]}`);
+    }
+    // a line starting with '!' runs as a shell command: the box turns red
+    const shell = rl.line.startsWith('!');
+    let label = shell ? `${boxLabel} · shell command` : boxLabel;
+    if (confirming) label += ' · answer Run? above';
+    out(`\x1b[${geo.topRow}d\r\x1b[2K${boxTop(label, width, p, shell)}`);
+    for (let i = 0; i < geo.contentRows.length; i++) {
+      out(`\x1b[${geo.contentRows[i]}d\r\x1b[2K${boxContentRow(lines[i], width, p, i === 0, shell, mark)}`);
+    }
+    out(`\x1b[${geo.bottomRow}d\r\x1b[2K${boxBottom(width, p, shell)}`);
+    const cur = cursorInBox(shown, width);
+    boxCursor = { row: geo.contentRows[cur.row], col: cur.col };
+    out(`\x1b[${boxCursor.row}d\r`);
+    if (cur.col > 1) out(`\x1b[${cur.col - 1}C`);
+    lastBoxTop = topRow;
+  };
+
+  // The box is live in both modes: keystrokes redraw it even while the
+  // agent works, so typed lines are visible (and queue up) mid-turn.
+  // Enter is skipped: the line event already redrew it after the submit.
+  process.stdin.on('keypress', (_chunk, key) => {
+    if (confirming) {
+      // readline has already applied the key to the input line: undo it,
+      // the key belongs to the toggle
+      const r = rl as unknown as { line: string; cursor: number };
+      r.line = confirming.line;
+      r.cursor = confirming.cursor;
+      if (key?.ctrl || key?.meta) return;
+      const next = confirmKey(confirming.choice, key);
+      if (next.done) finishConfirm(next.choice);
+      else if (next.choice !== confirming.choice) {
+        confirming.choice = next.choice;
+        drawConfirm();
+      }
+      return;
+    }
+    // Esc mid-turn interrupts it, like Ctrl-C; queued messages then go next
+    if (key?.name === 'escape' && active) {
+      onSigint();
+      return;
+    }
+    if (key?.name === 'enter' || !footerLive) return;
+    drawFooter();
+  });
+
+  // The terminal row and column of the cursor, asked of the terminal itself
+  // (DSR); null if it doesn't answer. readline ignores the reply: escape
+  // sequences reach its keypress handler without text.
+  const readCursor = (): Promise<{ row: number; col: number } | null> =>
+    new Promise((resolve) => {
+      let buf = '';
+      const done = (pos: { row: number; col: number } | null): void => {
+        clearTimeout(timer);
+        process.stdin.off('data', onData);
+        process.stdin.pause();
+        resolve(pos);
+      };
+      const onData = (d: Buffer | string): void => {
+        buf += d.toString();
+        const m = /\x1b\[(\d+);(\d+)R/.exec(buf);
+        if (m) done({ row: Number(m[1]), col: Number(m[2]) });
+      };
+      const timer = setTimeout(() => done(null), 500);
+      process.stdin.on('data', onData);
+      process.stdin.resume();
+      process.stdout.write('\x1b[6n');
+    });
+
+  // Pausing stdin only stops it emitting: the tty handle keeps reading into
+  // its buffer, stealing what is typed for a !command (a sudo password).
+  // Stop the handle itself, and restart it the way net.Socket does.
+  type TtyHandle = { reading?: boolean; readStop?: () => number; readStart?: () => number };
+  const stdinHandle = (): TtyHandle | undefined =>
+    (process.stdin as unknown as { _handle?: TtyHandle })._handle;
+  const stopReading = (): boolean => {
+    const h = stdinHandle();
+    if (!h?.readStop || !h.reading) return false;
+    h.reading = false;
+    h.readStop();
+    return true;
+  };
+  const startReading = (): void => {
+    const h = stdinHandle();
+    if (!h?.readStart || h.reading) return;
+    h.reading = true;
+    h.readStart();
+  };
+
+  // `!cmd`: run a shell command with the terminal handed over, so it can
+  // prompt for input (sudo's hidden password included: it reads /dev/tty).
+  // Its output lands in the transcript; darts re-syncs the cursor afterwards.
+  // On a terminal it runs under script(1), which logs what the command
+  // printed (never what was typed with echo off) so the model can read it.
+  // Returns the exit code and the cleaned output, or null when none was
+  // captured.
+  const runShell = async (cmd: string): Promise<{ code: number; output: string | null }> => {
+    const handOver = regionFlow && Boolean(process.stdin.isTTY);
+    footerLive = false;
+    if (regionFlow) {
+      out(`\x1b[${rows - 3}d\r\x1b[0J`);
+      out(`\x1b[${rows}d\r${p.dim('running a command · input goes to it · Ctrl-C stops it')}`);
+    }
+    jump();
+    rl.pause();
+    const stopped = handOver && stopReading();
+    if (handOver) process.stdin.setRawMode(false);
+    shellRunning = true;
+    const shell = process.env.SHELL || '/bin/sh';
+    let piped = '';
+    // resolves with the exit code, or null if the program couldn't start
+    const run = (file: string, args: string[], opts: SpawnOptions): Promise<number | null> =>
+      new Promise((resolve) => {
+        const child = spawn(file, args, { cwd: settings.cwd, ...opts });
+        const show = (d: Buffer): void => {
+          piped += d.toString();
+          outT(d.toString());
+        };
+        child.stdout?.on('data', show);
+        child.stderr?.on('data', show);
+        child.on('error', () => resolve(null));
+        child.on('close', (c, sig) => resolve(c ?? (sig === 'SIGINT' ? 130 : 1)));
+      });
+    let code: number | null = null;
+    let output: string | null = null;
+    if (handOver) {
+      const logDir = await mkdtemp(path.join(os.tmpdir(), 'darts-sh-'));
+      const logPath = path.join(logDir, 'output.log');
+      const viaScript = scriptCommand(process.platform, logPath, shell, cmd);
+      if (viaScript) {
+        code = await run(viaScript.file, viaScript.args, { stdio: 'inherit', env: { ...process.env, SHELL: shell } });
+        if (code !== null) output = cleanOutput(await readFile(logPath, 'utf8').catch(() => ''));
+      }
+      await rm(logDir, { recursive: true, force: true });
+      // no script(1) here: still run it, just without capturing the output
+      if (code === null) code = await run(shell, ['-c', cmd], { stdio: 'inherit' });
+    } else {
+      code = await run(shell, ['-c', cmd], { stdio: ['ignore', 'pipe', 'pipe'] });
+      output = cleanOutput(piped);
+    }
+    code ??= 127;
+    shellRunning = false;
+    if (handOver) {
+      process.stdin.setRawMode(true);
+      if (stopped) startReading();
+      const pos = await readCursor();
+      const regionBottom = rows - 4;
+      // the command may have reset the scroll region; setting it homes the cursor
+      out(`\x1b[1;${regionBottom}r`);
+      track.setRegionBottom(regionBottom);
+      track.moveTo(1, 1);
+      tRow = Math.min(pos?.row ?? regionBottom, regionBottom);
+      tCol = pos && pos.row <= regionBottom ? pos.col : 2;
+      if (output) transcript.add(output); // it never went through outT
+      if (tCol > 1) outT('\n'); // the command left its last line open
+    }
+    if (code !== 0) outT(p.dim(`exit ${code}`) + '\n');
+    outT(p.dim(output === null ? '(output not captured: the model will not see it)' : '(the model can see this output)') + '\n');
+    rl.resume();
+    footerLive = true;
+    if (resizePending) redrawAll();
+    else drawFooter();
+    return { code, output };
+  };
+
+  const leaveRepl = async (): Promise<void> => {
+    if (regionFlow) out('\x1b[r');
+    await mcp.close();
+    rl.close();
+  };
+
+  footerLive = true;
+  outT(banner + '\n');
+  if (settings.fresh) outT(p.dim('starting fresh session') + '\n');
+  else if (currentName !== '') outT(p.dim(`session '${currentName}' (empty)`) + '\n');
+  drawFooter();
+
+  for (;;) {
+    const line = await ask('');
+    if (line === null) break;
+    const input = line.trim();
+    if (!input) continue;
+
+    // The 'line' event already redrew the box empty; promote the input
+    // into the transcript at the end of the previous output. The response
+    // then streams from the cursor below it.
+    // several queued messages sent together after an interrupt: a bubble each
+    for (const part of input.split('\n')) outT(userBubble(part, p) + '\n');
+    drawFooter(); // one fewer queued
+
+    if (input === '/exit' || input === 'exit' || input === 'quit') {
+      await leaveRepl();
+      return;
+    }
+    if (input === '/clear') {
+      history = [];
+      sessionTokens = 0;
+      lastIn = undefined;
+      lastOut = undefined;
+      await clearSession(settings.cwd, currentName);
+      if (regionFlow) {
+        out('\x1b[2J');
+        track.reset();
+      } else {
+        console.clear();
+        track.reset();
+      }
+      tRow = 1;
+      tCol = 1;
+      transcript.clear();
+      outT(banner + '\n');
+      outT(p.dim('conversation cleared') + '\n');
+      drawFooter();
+      continue;
+    }
+    if (input.startsWith('!')) {
+      const cmd = input.slice(1).trim();
+      if (!cmd) {
+        drawFooter();
+        continue;
+      }
+      const { code, output } = await runShell(cmd);
+      if (output !== null) {
+        // the next turn sees it, like anything else said in this session
+        history = [...history, { role: 'user', content: shellNote(cmd, code, output) }];
+        await saveSession(settings.cwd, history, currentName);
+        drawFooter();
+      }
+      continue;
+    }
+    if (input === '/yolo') {
+      toggleYolo();
+      continue;
+    }
+    if (input === '/session' || input.startsWith('/session ')) {
+      const label = input.slice('/session'.length).trim();
+      if (label === '') {
+        outT(p.dim('sessions') + '\n');
+        for (const s of listSessions(settings.cwd)) {
+          const shown = s.name === '' ? 'default' : s.name;
+          const isCur = s.name === currentName;
+          const line = `  ${shown} — ${s.messages} msg${isCur ? ' · current' : ''}`;
+          outT(isCur ? line + '\n' : p.dim(line) + '\n');
+        }
+      } else {
+        // 'default' is the reserved label for the unnamed session, so every
+        // row in the list can be loaded by the label it shows. A fresh
+        // (empty) context must not overwrite the session we leave behind,
+        // so only a non-empty history is saved on the way out.
+        const name = label === 'default' ? '' : label;
+        if (history.length > 0) await saveSession(settings.cwd, history, currentName);
+        currentName = name;
+        await saveCurrent(settings.cwd, name);
+        history = loadSession(settings.cwd, name) ?? [];
+        await saveSession(settings.cwd, history, name);
+        sessionTokens = 0;
+        lastIn = undefined;
+        lastOut = undefined;
+        const shown = name === '' ? 'default' : name;
+        outT(p.dim(`switched to ${shown} (${history.length} msg)`) + '\n');
+      }
+      drawFooter();
+      continue;
+    }
+
+    const result = await runTurn(input, history);
+    flushMd();
+    if (result.cancelled) {
+      // Kept, partial answer and all, so the next message can steer it.
+      history = result.history;
+      await saveSession(settings.cwd, history, currentName);
+      outT(`\n${p.red('[interrupted]')}\n`);
+      // what was typed meanwhile is the steer: it goes next, as one message
+      const steer = takeQueued(lineQueue);
+      if (steer !== null) lineQueue.unshift(steer);
+      drawFooter();
+      continue;
+    }
+    // A failed turn is remembered only if tools ran in it: the model must
+    // know which files it already changed.
+    if (result.error !== undefined && result.history.at(-1)?.role === 'tool') {
+      history = result.history;
+      await saveSession(settings.cwd, history, currentName);
+    }
+    if (result.error !== undefined) {
+      reportEnd(result);
+      drawFooter();
+      continue;
+    }
+    history = result.history;
+    if (result.usage) {
+      sessionTokens += result.usage.promptTokens + result.usage.completionTokens;
+      lastIn = result.usage.promptTokens;
+      lastOut = result.usage.completionTokens;
+    }
+    await saveSession(settings.cwd, history, currentName);
+    reportEnd(result);
+    drawFooter();
+  }
+  await leaveRepl();
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
