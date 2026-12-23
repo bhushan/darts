@@ -103,7 +103,17 @@ interface AuthServer {
   close: () => Promise<void>;
 }
 
-async function startAuthServer(): Promise<AuthServer> {
+async function freePort(): Promise<number> {
+  const srv = createServer();
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = srv.address() as AddressInfo;
+  await new Promise<void>((resolve) => srv.close(() => resolve()));
+  return port;
+}
+
+async function startAuthServer(
+  pre: { clientId: string; clientSecret: string } | null = null,
+): Promise<AuthServer> {
   const pending = new Map<string, { challenge: string; redirect: string; client: string }>();
   const out: AuthServer = {
     url: '',
@@ -161,7 +171,8 @@ async function startAuthServer(): Promise<AuthServer> {
         const p0 = pending.get(q.get('code') ?? '');
         const verifier = q.get('code_verifier') ?? '';
         const challenge = createHash('sha256').update(verifier).digest('base64url');
-        if (!p0 || p0.challenge !== challenge || p0.redirect !== q.get('redirect_uri') || p0.client !== q.get('client_id')) {
+        const secretOk = !pre || (q.get('client_id') === pre.clientId && q.get('client_secret') === pre.clientSecret);
+        if (!p0 || !secretOk || p0.challenge !== challenge || p0.redirect !== q.get('redirect_uri') || p0.client !== q.get('client_id')) {
           return json(res, 400, { error: 'invalid_grant' });
         }
         json(res, 200, { access_token: 'fresh-token', expires_in: 3600, refresh_token: 'refresh-1' });
@@ -482,6 +493,115 @@ describe('remote mcp servers', () => {
           assert.equal(fake.tokenRequest?.get('refresh_token'), 'refresh-1');
         });
       } finally {
+        await Promise.all([s.close(), fake.close()]);
+      }
+    });
+  });
+
+  it('asks for the newest protocol and sends the agreed version on later requests', async () => {
+    const s = await startServer(standardHandler([{ name: 'echo' }]));
+    try {
+      await withRemoteConfig({ url: s.url }, async (cwd) => {
+        const { close } = await loadMcpTools(cwd, { log: () => {} });
+        await close();
+        const init = s.posts[0].params as Record<string, unknown>;
+        assert.equal(init.protocolVersion, '2025-06-18');
+        assert.equal(s.headers[0]['mcp-protocol-version'], undefined, 'not before the handshake');
+        // the server answered 2024-11-05; that is what later requests carry
+        assert.equal(s.headers[1]['mcp-protocol-version'], '2024-11-05');
+      });
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('refuses a server that answers with a protocol version darts does not speak', async () => {
+    const s = await startServer((body, respond) => {
+      respond(200, { 'content-type': 'application/json' }, JSON.stringify({
+        jsonrpc: '2.0', id: body.id, result: { protocolVersion: '1999-01-01', serverInfo: { name: 'old' } },
+      }));
+    });
+    try {
+      await withRemoteConfig({ url: s.url }, async (cwd) => {
+        const lines: string[] = [];
+        const { servers } = await loadMcpTools(cwd, { log: (l) => lines.push(l) });
+        assert.deepEqual(servers, []);
+        assert.match(lines.join('\n'), /protocol version 1999-01-01/);
+      });
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('starts a new session when the server forgets the old one (404), and retries the call', async () => {
+    let session = 1;
+    const ok = standardHandler([{ name: 'echo' }]);
+    const s = await startServer((body, respond) => {
+      const sid = s.headers[s.headers.length - 1]['mcp-session-id'];
+      if (body.method === 'initialize') {
+        respond(200, { 'content-type': 'application/json', 'mcp-session-id': `sess-${session}` }, JSON.stringify({
+          jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-06-18', serverInfo: { name: 'remote' } },
+        }));
+      } else if (sid !== `sess-${session}`) {
+        respond(404, {}, '');
+      } else ok(body, respond);
+    });
+    try {
+      await withRemoteConfig({ url: s.url }, async (cwd) => {
+        const { tools, close } = await loadMcpTools(cwd, { log: () => {} });
+        try {
+          session = 2; // the server restarted and forgot sess-1
+          const res = await tools[0].execute({}, makeCtx(cwd).ctx);
+          assert.equal(res.content, 'remote echo');
+          assert.equal(s.posts.filter((p) => p.method === 'initialize').length, 2);
+        } finally {
+          await close();
+        }
+      });
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('signs in with a pre-registered client on its fixed callback port', async () => {
+    await withTempDir(async (outer) => {
+      const authDir = path.join(outer, 'auth');
+      const fake = await startAuthServer({ clientId: 'my-client', clientSecret: 'shh' });
+      const ok = standardHandler([{ name: 'echo' }]);
+      const s = await startServer((body, respond) => {
+        if (s.headers[s.headers.length - 1]['authorization'] !== 'Bearer fresh-token') {
+          respond(401, { 'www-authenticate': `Bearer resource_metadata="${fake.url}/.well-known/oauth-protected-resource"` }, '');
+        } else ok(body, respond);
+      });
+      fake.resource = s.url;
+      const port = await freePort();
+      const prev = process.env.DARTS_TEST_SECRET;
+      process.env.DARTS_TEST_SECRET = 'shh';
+      try {
+        await withRemoteConfig(
+          { url: s.url, authDir, clientId: 'my-client', clientSecret: '${DARTS_TEST_SECRET}', callbackPort: port },
+          async (cwd) => {
+            const opened: string[] = [];
+            const { servers, close } = await loadMcpTools(cwd, {
+              log: () => {},
+              openBrowser: (url) => {
+                opened.push(url);
+                void fake.approve(url);
+                return true;
+              },
+            });
+            await close();
+            assert.deepEqual(servers, ['brain']);
+            assert.equal(fake.registered, null, 'no dynamic registration');
+            const a = new URL(opened[0]);
+            assert.equal(a.searchParams.get('client_id'), 'my-client');
+            assert.equal(a.searchParams.get('redirect_uri'), `http://127.0.0.1:${port}/callback`);
+            assert.equal(fake.tokenRequest?.get('client_secret'), 'shh');
+          },
+        );
+      } finally {
+        if (prev === undefined) delete process.env.DARTS_TEST_SECRET;
+        else process.env.DARTS_TEST_SECRET = prev;
         await Promise.all([s.close(), fake.close()]);
       }
     });

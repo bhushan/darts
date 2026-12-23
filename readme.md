@@ -50,6 +50,26 @@ current folder.
 Both run code at startup, so darts lists them and asks before the first run in a
 folder, and again when they change.
 
+MCP servers live in `.mcp.json`. A `command` runs a local server over stdio; a
+`url` connects to a remote one over streamable HTTP (https, or http on localhost):
+
+```json
+{
+  "mcpServers": {
+    "local": { "command": "node", "args": ["server.js"] },
+    "notion": { "url": "https://mcp.notion.com/mcp" },
+    "api": { "url": "https://example.com/mcp", "headers": { "x-api-key": "${MY_KEY}" } }
+  }
+}
+```
+
+A remote server that asks for sign-in opens the browser once (OAuth with PKCE);
+tokens are cached in `~/.darts/mcp-auth/` and refreshed when they expire. For a
+server without client registration, add the client you registered with it:
+`"clientId"`, `"clientSecret"` (may be `${ENV_VAR}`) and `"callbackPort"` (its
+redirect is `http://127.0.0.1:<port>/callback`). A static `"token"` is sent as a
+bearer header instead.
+
 ### REPL commands
 
 - `/clear` — reset conversation history and clear the screen

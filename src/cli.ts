@@ -94,7 +94,9 @@ MCP servers: any entry in ./.mcp.json, e.g.
 Remote servers connect over streamable HTTP with a url instead of a command:
   { "mcpServers": { "brain": { "url": "https://example.com/mcp" } } }
 Header or token values may reference env vars: "Bearer \${MY_TOKEN}". A 401
-opens the browser once; tokens are cached in ~/.darts/mcp-auth/.
+opens the browser once; tokens are cached in ~/.darts/mcp-auth/. A server
+without client registration needs "clientId" (and "clientSecret",
+"callbackPort") from the client you registered with it.
 Each server's tools are exposed as <server>__<tool>. darts asks before it runs
 a folder's plugins/ or MCP servers, and again when they change.`);
 }

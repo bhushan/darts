@@ -2,7 +2,7 @@
 // .mcp.json, fetches their tools, and adapts each one into a ToolDef so
 // the registry and agent loop treat them like any other tool.
 //
-// Two transports, both speaking newline-delimited JSON-RPC (2024-11-05
+// Two transports, both speaking JSON-RPC (protocol 2025-06-18, falling back to 2025-03-26 or 2024-11-05
 // spec) — no SDK dependency, keeping src/ framework-free:
 //   - stdio: a child process, talking over its stdin/stdout.
 //   - remote (streamable HTTP): a `url` entry, POSTing each message and
@@ -44,6 +44,13 @@ export interface McpServerConfig {
   token?: string;
   /** where cached OAuth tokens live; default ~/.darts/mcp-auth */
   authDir?: string;
+  /** a client registered with the server ahead of time (skips dynamic
+   *  registration); its secret may reference ${ENV_VAR} */
+  clientId?: string;
+  clientSecret?: string;
+  /** fixed loopback port for the sign-in redirect, for a pre-registered
+   *  http://127.0.0.1:<port>/callback; default a free port */
+  callbackPort?: number;
 }
 
 export type McpConfig = Record<string, McpServerConfig>;
@@ -62,7 +69,9 @@ export interface McpOptions {
   openBrowser?: (url: string) => boolean;
 }
 
-const PROTOCOL_VERSION = '2024-11-05';
+const PROTOCOL_VERSION = '2025-06-18';
+/** what darts can speak; a server may answer with any of these */
+const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const CLIENT_INFO = { name: 'darts', version: '0.0.1' };
 const DEFAULT_CONNECT_MS = 10_000;
 const DEFAULT_CALL_MS = 120_000;
@@ -217,6 +226,8 @@ class McpConnection {
 class RemoteConnection {
   private nextId = 1;
   private sessionId: string | null = null;
+  private protocolVersion: string | null = null;
+  private initParams: Record<string, unknown> | null = null;
   private tokens: TokenSet | null = null;
   private loadedTokens = false;
 
@@ -230,6 +241,13 @@ class RemoteConnection {
     private readonly open: (url: string) => boolean,
   ) {}
 
+  /** a pre-registered client's secret comes from the config (never
+   *  written to the token cache); a registered one's from the cache */
+  private clientSecret(stored: TokenSet | null): string | undefined {
+    if (this.cfg.clientId) return this.cfg.clientSecret ? expandEnv(this.cfg.clientSecret) || undefined : undefined;
+    return stored?.clientSecret;
+  }
+
   private get tokenFile(): string {
     return tokenFile(this.cfg, this.url);
   }
@@ -239,6 +257,7 @@ class RemoteConnection {
     const token = this.cfg.token ? expandEnv(this.cfg.token) : this.tokens?.accessToken;
     if (token) headers['authorization'] = `Bearer ${token}`;
     if (this.sessionId) headers['mcp-session-id'] = this.sessionId;
+    if (this.protocolVersion) headers['mcp-protocol-version'] = this.protocolVersion;
     return headers;
   }
 
@@ -247,7 +266,7 @@ class RemoteConnection {
   private async post(
     body: Record<string, unknown>,
     timeoutMs: number,
-    retried = false,
+    retried: { auth?: boolean; session?: boolean } = {},
   ): Promise<Record<string, unknown> | null> {
     if (!this.loadedTokens) {
       this.loadedTokens = true;
@@ -268,12 +287,19 @@ class RemoteConnection {
     }
     if (res.status === 401) {
       await res.body?.cancel();
-      if (retried) throw new Error('still unauthorized after signing in (401)');
+      if (retried.auth) throw new Error('still unauthorized after signing in (401)');
       if (this.cfg.token) throw new Error('token rejected (401)');
       await this.signIn(res.headers.get('www-authenticate'));
-      return this.post(body, timeoutMs, true);
+      return this.post(body, timeoutMs, { ...retried, auth: true });
     }
-    if (res.status === 404 && this.sessionId) throw new Error('session expired (404)');
+    if (res.status === 404 && this.sessionId) {
+      // the server forgot our session (it restarted, or it expired):
+      // introduce ourselves again and retry this message once
+      await res.body?.cancel();
+      if (retried.session || !this.initParams) throw new Error('session expired (404)');
+      await this.reinitialize(timeoutMs);
+      return this.post(body, timeoutMs, { ...retried, session: true });
+    }
     if (!res.ok) throw new Error(`http ${res.status}`);
     if (res.status === 202) return null;
 
@@ -299,7 +325,7 @@ class RemoteConnection {
           grant_type: 'refresh_token',
           refresh_token: stored.refreshToken,
           client_id: stored.clientId,
-          ...(stored.clientSecret ? { client_secret: stored.clientSecret } : {}),
+          ...(this.clientSecret(stored) ? { client_secret: this.clientSecret(stored)! } : {}),
           ...(stored.resource ? { resource: stored.resource } : {}),
         });
         this.tokens = { ...stored, ...fresh, refreshToken: fresh.refreshToken ?? stored.refreshToken };
@@ -313,15 +339,43 @@ class RemoteConnection {
     if (!this.allowAuth) throw new Error('needs sign-in; run darts in a terminal to log in');
     const meta = await discoverAuth(this.url, challenge);
     if (!meta) throw new Error('asked for auth but publishes no OAuth metadata');
+    if (!meta.registerUrl && !this.cfg.clientId) {
+      throw new Error('offers no client registration; set clientId (and callbackPort) in .mcp.json');
+    }
     this.log(`mcp ${this.name}: opening the browser to sign in...`);
-    const tokens = await browserLogin(meta, this.open, LOGIN_TIMEOUT_MS);
+    const preset = this.cfg.clientId
+      ? { clientId: this.cfg.clientId, ...(this.clientSecret(null) ? { clientSecret: this.clientSecret(null)! } : {}) }
+      : null;
+    const tokens = await browserLogin(meta, this.open, LOGIN_TIMEOUT_MS, preset, this.cfg.callbackPort);
     if (!tokens) throw new Error('sign-in did not complete');
     this.tokens = tokens;
     await writeTokens(this.tokenFile, tokens);
     this.log(`mcp ${this.name}: signed in`);
   }
 
+  private async reinitialize(timeoutMs: number): Promise<void> {
+    this.sessionId = null;
+    this.protocolVersion = null;
+    const init = await this.post(
+      { jsonrpc: '2.0', id: this.nextId++, method: 'initialize', params: this.initParams ?? {} },
+      timeoutMs,
+      { session: true },
+    );
+    const version = (init?.result as { protocolVersion?: string } | undefined)?.protocolVersion;
+    if (init?.error || !version || !SUPPORTED_VERSIONS.includes(version)) {
+      throw new Error('session expired (404) and the server would not start a new one');
+    }
+    await this.post({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }, timeoutMs, { session: true });
+    this.protocolVersion = version;
+    this.log(`mcp ${this.name}: started a new session`);
+  }
+
+  agreed(version: string): void {
+    this.protocolVersion = version;
+  }
+
   async request(method: string, params: Record<string, unknown> = {}, timeoutMs = this.timeoutMs): Promise<unknown> {
+    if (method === 'initialize') this.initParams = params;
     const result = await this.post({ jsonrpc: '2.0', id: this.nextId++, method, params }, timeoutMs);
     if (result === null) return {};
     if (result.error) {
@@ -464,6 +518,8 @@ interface RemoteConn {
   request(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
   notify(method: string, params?: Record<string, unknown>): Promise<void> | void;
   kill(): Promise<void>;
+  /** the protocol version both sides settled on */
+  agreed?(version: string): void;
 }
 
 /** Connect and introduce: initialize, notify, then walk the tool list. */
@@ -477,7 +533,12 @@ async function handshake(
     'initialize',
     { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO },
     connectMs,
-  )) as { serverInfo?: { name?: string } };
+  )) as { protocolVersion?: string; serverInfo?: { name?: string } };
+  const version = init?.protocolVersion ?? '2024-11-05';
+  if (!SUPPORTED_VERSIONS.includes(version)) {
+    throw new Error(`speaks protocol version ${version}; darts supports ${SUPPORTED_VERSIONS.join(', ')}`);
+  }
+  conn.agreed?.(version);
 
   await conn.notify('notifications/initialized');
 
@@ -761,6 +822,8 @@ async function browserLogin(
   meta: AuthMeta,
   open: (url: string) => boolean,
   timeoutMs: number,
+  preset: { clientId: string; clientSecret?: string } | null = null,
+  port = 0,
 ): Promise<TokenSet | null> {
   const state = randomBytes(16).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
@@ -796,13 +859,12 @@ async function browserLogin(
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
+    server.listen(port, '127.0.0.1', () => resolve());
   });
   const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
   const timer = setTimeout(() => settle(null), timeoutMs);
   try {
-    if (!meta.registerUrl) return null; // no pre-registered client support yet
-    const client = await registerClient(meta.registerUrl, redirectUri);
+    const client = preset ?? (meta.registerUrl ? await registerClient(meta.registerUrl, redirectUri) : null);
     if (!client) return null;
 
     const authorize = new URL(meta.authorizeUrl);
@@ -827,7 +889,9 @@ async function browserLogin(
       code_verifier: verifier,
       resource: meta.resource,
     });
-    return { ...tokens, tokenUrl: meta.tokenUrl, ...client, resource: meta.resource };
+    // a pre-registered secret stays in .mcp.json / the env, not the cache
+    const saved = preset ? { clientId: preset.clientId } : client;
+    return { ...tokens, tokenUrl: meta.tokenUrl, ...saved, resource: meta.resource };
   } catch {
     return null;
   } finally {
