@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadSettings } from '../src/config.js';
 
-const VARS = ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'AGENT_MODEL', 'AGENT_COMPACT_AT'] as const;
+const VARS = ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'AGENT_MODEL', 'AGENT_COMPACT_AT', 'AGENT_MAX_TURNS'] as const;
 const saved: Record<string, string | undefined> = {};
 
 before(() => {
@@ -199,6 +199,23 @@ describe('flag validation', () => {
     for (const bad of ['abc', '0', '-3', '2.5', '5x']) {
       assert.throws(() => loadSettings([`--max-turns=${bad}`]), /--max-turns/, bad);
     }
+  });
+});
+
+describe('turn limit', () => {
+  it('reads AGENT_MAX_TURNS, and the flag wins', () => {
+    clearEnv();
+    process.env.AGENT_MAX_TURNS = '500';
+    assert.equal(loadSettings([]).settings.maxTurns, 500);
+    assert.equal(loadSettings(['--max-turns', '7']).settings.maxTurns, 7);
+    process.env.AGENT_MAX_TURNS = 'lots';
+    assert.throws(() => loadSettings([]), /AGENT_MAX_TURNS/);
+  });
+
+  it('an empty AGENT_MAX_TURNS (as in .env.example) keeps the default', () => {
+    clearEnv();
+    process.env.AGENT_MAX_TURNS = '';
+    assert.equal(loadSettings([]).settings.maxTurns, 25);
   });
 });
 

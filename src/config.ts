@@ -61,11 +61,17 @@ export function loadSettings(argv: string[]): LoadedConfig {
   const maxTurnsRaw = values['max-turns'];
   const compactAtFlag = values['compact-at'];
   const compactAtEnv = process.env.AGENT_COMPACT_AT;
+  const maxTurnsEnv = process.env.AGENT_MAX_TURNS;
   const settings: Settings = {
     baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
     apiKey: process.env.OPENAI_API_KEY ?? '',
     model: values.model ?? process.env.AGENT_MODEL ?? 'gpt-4o-mini',
-    maxTurns: maxTurnsRaw !== undefined ? positiveInt('--max-turns', maxTurnsRaw) : 25,
+    maxTurns:
+      maxTurnsRaw !== undefined
+        ? positiveInt('--max-turns', maxTurnsRaw)
+        : maxTurnsEnv
+          ? positiveInt('AGENT_MAX_TURNS', maxTurnsEnv)
+          : 25,
     yolo: values.yolo === true,
     fresh: values.fresh === true,
     trust: values.trust === true,

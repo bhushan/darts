@@ -22,6 +22,7 @@ Optional environment variables (CLI flags override):
 | `OPENAI_API_KEY`  | required                       |
 | `AGENT_MODEL`     | `gpt-4o-mini`                  |
 | `AGENT_COMPACT_AT` | `64000` (set it below your model's context window) |
+| `AGENT_MAX_TURNS` | `25` (raise it for long tasks, e.g. `500`) |
 
 ## Usage
 
@@ -35,7 +36,7 @@ npm start -- --yolo --model llama3 "..."  # flags
 
 - `--model <name>` — override the model
 - `--yolo` — skip all tool confirmations
-- `--max-turns <n>` — cap agent loop iterations (default 25)
+- `--max-turns <n>` — cap agent loop iterations (default 25, or `AGENT_MAX_TURNS`)
 - `--compact-at <n>` — summarize older messages past this many tokens
 - `--trust` — run this folder's plugins and MCP servers without asking
 

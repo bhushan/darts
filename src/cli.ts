@@ -65,7 +65,7 @@ Usage:
   darts --fresh                start a new session, ignoring the saved one
   darts --yolo                 skip write/bash confirmations
   darts --model <name>         model (env: AGENT_MODEL)
-  darts --max-turns <n>        turn cap (default 25)
+  darts --max-turns <n>        turn cap (default 25, env: AGENT_MAX_TURNS)
   darts --compact-at <n>       summarize older messages past n tokens (default 64000)
   darts --trust                run this folder's plugins and MCP servers without asking
 
@@ -84,13 +84,17 @@ you type into it is not.
 
 Config (first match wins per variable):
   shell env > nearest .env (walking up) > ~/.darts/.env
-  OPENAI_BASE_URL  OPENAI_API_KEY  AGENT_MODEL  AGENT_COMPACT_AT
+  OPENAI_BASE_URL  OPENAI_API_KEY  AGENT_MODEL  AGENT_COMPACT_AT  AGENT_MAX_TURNS
   EXA_API_KEY      optional: higher limits for web_search (free without)
 
 Instructions: ~/.darts/AGENTS.md, then AGENTS.md from the repo root down to here.
 
 MCP servers: any entry in ./.mcp.json, e.g.
   { "mcpServers": { "myserver": { "command": "node", "args": ["server.js"] } } }
+Remote servers connect over streamable HTTP with a url instead of a command:
+  { "mcpServers": { "brain": { "url": "https://example.com/mcp" } } }
+Header or token values may reference env vars: "Bearer \${MY_TOKEN}". A 401
+opens the browser once; tokens are cached in ~/.darts/mcp-auth/.
 Each server's tools are exposed as <server>__<tool>. darts asks before it runs
 a folder's plugins/ or MCP servers, and again when they change.`);
 }

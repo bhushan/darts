@@ -38,6 +38,14 @@ export async function findRepoCode(cwd: string): Promise<RepoCode | null> {
 
   const servers = await loadMcpConfig(cwd);
   for (const [name, cfg] of Object.entries(servers ?? {})) {
+    if (typeof cfg?.url === 'string' && cfg.url) {
+      // the url itself is safe to show; header and token values may be secrets
+      const env = Object.keys(cfg.headers ?? {});
+      const sets = env.length > 0 ? ` (sets ${env.join(', ')})` : '';
+      const auth = typeof cfg.token === 'string' ? ' (token)' : '';
+      items.push(printable(`mcp ${name}: ${cfg.url}${sets}${auth}`));
+      continue;
+    }
     if (typeof cfg?.command !== 'string') continue;
     const args = Array.isArray(cfg.args) ? cfg.args : [];
     // names only: the values may be secrets
