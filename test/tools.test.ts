@@ -64,6 +64,77 @@ describe('read_file', () => {
       assert.ok(res.content.length < 250_000);
     });
   });
+
+  it('returns at most 2000 lines by default and says where to go on', async () => {
+    await withTempDir(async (cwd) => {
+      const lines = Array.from({ length: 2500 }, (_, i) => `line ${i + 1}`);
+      await writeFile(path.join(cwd, 'long.txt'), lines.join('\n'), 'utf8');
+      const { ctx } = makeCtx(cwd);
+      const res = await registry.run('read_file', { path: 'long.txt' }, ctx);
+      assert.ok(res.content.startsWith('line 1\n'));
+      assert.match(res.content, /line 2000\n/);
+      assert.doesNotMatch(res.content, /line 2001\b/);
+      assert.match(res.content, /lines 1-2000 of 2500.*offset=2001/);
+    });
+  });
+
+  it('cuts a read at a line boundary near the byte cap and says where to go on', async () => {
+    await withTempDir(async (cwd) => {
+      // 1000 lines of ~100 chars: ~100 KB, over the cap but under the line limit
+      const lines = Array.from({ length: 1000 }, (_, i) => `${String(i + 1).padStart(4, '0')} ${'y'.repeat(95)}`);
+      await writeFile(path.join(cwd, 'wide.txt'), lines.join('\n'), 'utf8');
+      const { ctx } = makeCtx(cwd);
+      const res = await registry.run('read_file', { path: 'wide.txt' }, ctx);
+      assert.ok(res.content.length < 60_000, `got ${res.content.length} chars`);
+      const shown = res.content.split('\n').filter((l) => /^\d{4} y+$/.test(l));
+      const last = Number(shown.at(-1)!.slice(0, 4));
+      assert.ok(shown.every((l) => l.length === 100), 'no line is cut in half');
+      assert.match(res.content, new RegExp(`lines 1-${last} of 1000.*offset=${last + 1}`));
+    });
+  });
+
+  it('pages on from an offset', async () => {
+    await withTempDir(async (cwd) => {
+      const lines = Array.from({ length: 2500 }, (_, i) => `line ${i + 1}`);
+      await writeFile(path.join(cwd, 'long.txt'), lines.join('\n'), 'utf8');
+      const { ctx } = makeCtx(cwd);
+      const res = await registry.run('read_file', { path: 'long.txt', offset: 2001 }, ctx);
+      assert.ok(res.content.startsWith('line 2001\n'));
+      assert.ok(res.content.endsWith('line 2500'), 'the rest fits, so no note');
+    });
+  });
+});
+
+describe('checkpoints', () => {
+  it('write_file and edit_file report the file before changing it', async () => {
+    await withTempDir(async (cwd) => {
+      await writeFile(path.join(cwd, 'a.txt'), 'hello', 'utf8');
+      const seen: { file: string; content: string | null }[] = [];
+      const { ctx } = makeCtx(cwd, { yolo: true });
+      ctx.checkpoint = async (file) => {
+        seen.push({ file, content: await readFile(file, 'utf8').catch(() => null) });
+      };
+      await registry.run('write_file', { path: 'b.txt', content: 'new' }, ctx);
+      await registry.run('edit_file', { path: 'a.txt', old_string: 'hello', new_string: 'bye' }, ctx);
+      assert.deepEqual(seen, [
+        { file: path.join(cwd, 'b.txt'), content: null },
+        { file: path.join(cwd, 'a.txt'), content: 'hello' },
+      ]);
+    });
+  });
+
+  it('a failed edit records nothing', async () => {
+    await withTempDir(async (cwd) => {
+      await writeFile(path.join(cwd, 'a.txt'), 'hello', 'utf8');
+      const seen: string[] = [];
+      const { ctx } = makeCtx(cwd, { yolo: true });
+      ctx.checkpoint = async (file) => {
+        seen.push(file);
+      };
+      await registry.run('edit_file', { path: 'a.txt', old_string: 'absent', new_string: 'x' }, ctx);
+      assert.deepEqual(seen, []);
+    });
+  });
 });
 
 describe('write_file', () => {

@@ -786,3 +786,96 @@ describe('compaction inside a turn', () => {
     }
   });
 });
+
+describe('concurrent tools', () => {
+  // Two tools that take 150ms each and log when they start and end.
+  function slowTools(log: string[], concurrent: boolean) {
+    const make = (name: string): import('../src/types.js').ToolDef => ({
+      name,
+      description: name,
+      parameters: { type: 'object', properties: {} },
+      autoApprove: true,
+      concurrent,
+      execute: async () => {
+        log.push(`begin:${name}`);
+        await new Promise((r) => setTimeout(r, 150));
+        log.push(`end:${name}`);
+        return { content: `${name} result` };
+      },
+    });
+    return [make('slow_a'), make('slow_b')];
+  }
+
+  async function run(
+    concurrent: boolean,
+    extra: import('../src/types.js').ToolDef[] = [],
+    calls?: ScriptedCall[],
+    log: string[] = [],
+  ) {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'darts-test-'));
+    try {
+      const events: string[] = [];
+      const registry = createRegistry([...slowTools(log, concurrent), ...extra]);
+      const { client, requests } = mockClient([
+        { content: null, toolCalls: calls ?? [{ id: 'a', name: 'slow_a' }, { id: 'b', name: 'slow_b' }] },
+        { content: 'done' },
+      ]);
+      const { ctx } = makeCtx(cwd);
+      const started = Date.now();
+      const result = await runAgent({
+        client,
+        settings: ctx.settings,
+        ctx,
+        prompt: 'go',
+        registry,
+        onTool: (name) => events.push(`start:${name}`),
+        onToolDone: (name) => events.push(`done:${name}`),
+      });
+      return { log, events, result, requests, elapsed: Date.now() - started };
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }
+
+  it('runs a batch of read-only calls at the same time', async () => {
+    const { log, elapsed } = await run(true);
+    assert.deepEqual(log.slice(0, 2), ['begin:slow_a', 'begin:slow_b'], 'both start before either ends');
+    assert.ok(elapsed < 280, `took ${elapsed}ms`);
+  });
+
+  it('still reports and answers the calls in order', async () => {
+    const { events, requests, result } = await run(true);
+    assert.deepEqual(events, ['start:slow_a', 'done:slow_a', 'start:slow_b', 'done:slow_b']);
+    const toolMsgs = requests[1].messages.filter((m) => m.role === 'tool');
+    assert.deepEqual(
+      toolMsgs.map((m) => [m.tool_call_id, m.content]),
+      [['a', 'slow_a result'], ['b', 'slow_b result']],
+    );
+    assert.equal(result.answer, 'done');
+  });
+
+  it('runs tools that are not marked concurrent one after another', async () => {
+    const { log } = await run(false);
+    assert.deepEqual(log, ['begin:slow_a', 'end:slow_a', 'begin:slow_b', 'end:slow_b']);
+  });
+
+  it('never starts a read-only call before an earlier call that may write has finished', async () => {
+    const log: string[] = [];
+    const writer: import('../src/types.js').ToolDef = {
+      name: 'writer',
+      description: 'writes',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        log.push('writer');
+        return { content: 'wrote' };
+      },
+    };
+    await run(true, [writer], [
+      { id: 'a', name: 'slow_a' },
+      { id: 'w', name: 'writer' },
+      { id: 'b', name: 'slow_b' },
+    ], log);
+    assert.deepEqual(log, ['begin:slow_a', 'end:slow_a', 'writer', 'begin:slow_b', 'end:slow_b']);
+  });
+});

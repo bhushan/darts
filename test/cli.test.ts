@@ -583,6 +583,33 @@ describe('cli repl', () => {
     }
   });
 
+  it('/undo puts back what the last turn wrote and tells the model', async () => {
+    const ws = await makeWorkspace();
+    const server = await startMock([
+      { role: 'assistant', content: null, tool_calls: [writeNoteCall] },
+      { role: 'assistant', content: 'Created note.txt.' },
+      { role: 'assistant', content: 'Understood.' },
+    ]);
+    try {
+      const run = await runCli(ws, ['--yolo'], {
+        stdin: 'make a note\n/undo\n/undo\nwhat happened?\n/exit\n',
+        env: { OPENAI_BASE_URL: server.url, OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' },
+      });
+      assert.equal(run.code, 0);
+      assert.match(run.stdout, /restored note\.txt/);
+      assert.match(run.stdout, /nothing to undo/);
+      assert.equal(await exists(path.join(ws, 'note.txt')), false, 'the file the turn created is gone');
+      const last = server.requests.at(-1)!.messages;
+      assert.ok(
+        last.some((m) => m.role === 'user' && /undo/.test(String(m.content)) && /note\.txt/.test(String(m.content))),
+        'the model hears about the undo',
+      );
+    } finally {
+      await server.close();
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+
   it('saves the session and loads it back with /session', async () => {
     const ws = await makeWorkspace();
     const env = { OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' };
@@ -630,7 +657,7 @@ describe('cli repl', () => {
       const userMsg = server.requests[0].messages.find((m) => m.role === 'user');
       assert.equal(userMsg?.content, '/c');
       // the banner lists every command, generated from the one command list
-      assert.match(run.stdout, /\/clear, \/session, \/yolo, \/exit/);
+      assert.match(run.stdout, /\/clear, \/session, \/undo, \/yolo, \/exit/);
       // piped runs get no keypress events, so hint rows never appear in the
       // output — a slash-typed line stays a plain line there
       assert.ok(!run.stdout.includes('reset the session'));

@@ -6,6 +6,9 @@ import type { RunContext, ToolDef, ToolResult } from './types.js';
 import { webTools } from './web.js';
 
 const MAX_RESULT_BYTES = 200_000;
+// One read stays well inside the default compaction budget: about 12k tokens.
+const READ_MAX_LINES = 2_000;
+const READ_MAX_CHARS = 50_000;
 const BASH_MAX_OUTPUT = 30_000;
 const EXIT_GRACE_MS = 500;
 const GREP_MAX_MATCHES = 200;
@@ -44,15 +47,39 @@ async function readFileTool(args: Record<string, unknown>, ctx: RunContext): Pro
   }
   const lines = content.split('\n');
   const offset = typeof args.offset === 'number' ? Math.max(1, Math.floor(args.offset)) : 1;
-  const limit = typeof args.limit === 'number' ? args.limit : lines.length;
+  const asked = typeof args.limit === 'number' ? Math.max(0, Math.floor(args.limit)) : READ_MAX_LINES;
+  const limit = Math.min(asked, READ_MAX_LINES);
   const slice = lines.slice(offset - 1, offset - 1 + limit);
-  return { content: truncateOutput(slice.join('\n'), MAX_RESULT_BYTES) };
+
+  // Cut at a line boundary near the cap, so the next read starts on a whole line.
+  let chars = 0;
+  let kept = 0;
+  while (kept < slice.length && chars + slice[kept].length + 1 <= READ_MAX_CHARS) {
+    chars += slice[kept].length + 1;
+    kept++;
+  }
+  if (kept === 0 && slice.length > 0) {
+    // a single line over the cap: show its start
+    return { content: truncateOutput(slice[0], READ_MAX_CHARS) + `\n[line ${offset} is too long to show whole]` };
+  }
+  const shown = slice.slice(0, kept);
+  const last = offset + kept - 1;
+  // a trailing newline ends the last line; it doesn't start another
+  const total = content.endsWith('\n') ? lines.length - 1 : lines.length;
+  // The note appears only when our caps, not the model's own limit, stopped
+  // the read before the end; a whole file comes back exactly as on disk.
+  const capped = kept < slice.length || typeof args.limit !== 'number' || asked > READ_MAX_LINES;
+  if (!capped || last >= total) return { content: shown.join('\n') };
+  return {
+    content: `${shown.join('\n')}\n[lines ${offset}-${last} of ${total}; read on with offset=${last + 1}]`,
+  };
 }
 
 async function writeFileTool(args: Record<string, unknown>, ctx: RunContext): Promise<ToolResult> {
   const p = resolvePath(ctx, args.path);
   const content = String(args.content ?? '');
   try {
+    await ctx.checkpoint?.(p);
     await fs.mkdir(path.dirname(p), { recursive: true });
     await fs.writeFile(p, content, 'utf8');
   } catch (err) {
@@ -91,6 +118,7 @@ async function editFileTool(args: Record<string, unknown>, ctx: RunContext): Pro
   // split/join, not String.replace: that would expand $& and $1 in new_string.
   const updated = content.split(oldStr).join(newStr);
   try {
+    await ctx.checkpoint?.(p);
     await fs.writeFile(p, updated, 'utf8');
   } catch (err) {
     return { content: `error writing file: ${(err as Error).message}`, isError: true };
@@ -363,7 +391,7 @@ export const builtinTools: ToolDef[] = [
   {
     name: 'read_file',
     icon: '📄',
-    description: 'Read a file. Optionally start at a line offset and limit the number of lines.',
+    description: `Read a file. Returns at most ${READ_MAX_LINES} lines (about ${READ_MAX_CHARS / 1000} KB) per call; a note at the end gives the offset to read on from.`,
     parameters: {
       type: 'object',
       properties: {
@@ -374,6 +402,7 @@ export const builtinTools: ToolDef[] = [
       required: ['path'],
     },
     autoApprove: true,
+    concurrent: true,
     execute: readFileTool,
   },
   {
@@ -419,6 +448,7 @@ export const builtinTools: ToolDef[] = [
       required: ['path'],
     },
     autoApprove: true,
+    concurrent: true,
     execute: listDirTool,
   },
   {
@@ -435,6 +465,7 @@ export const builtinTools: ToolDef[] = [
       required: ['pattern'],
     },
     autoApprove: true,
+    concurrent: true,
     execute: grepTool,
   },
   {
@@ -465,6 +496,7 @@ export const builtinTools: ToolDef[] = [
       required: ['pattern'],
     },
     autoApprove: true,
+    concurrent: true,
     execute: globTool,
   },
   ...webTools,

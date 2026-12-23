@@ -19,6 +19,11 @@ user prompt
 
 - **Stop condition:** assistant message with no `tool_calls`.
 - **Iteration cap:** `--max-turns` (default 25) so it can't run away.
+- **Parallel reads:** a run of consecutive calls to tools marked
+  `concurrent` (read-only, never asks: `read_file`, `list_dir`, `grep`,
+  `glob`, `web_search`) starts all at once. A call that may write or ask
+  splits the run, so it never races the calls around it. Results are still
+  reported and answered in the model's order.
 - **Errors are recoverable:** a failed tool call returns the error text as the
   tool result; the model sees it and can retry or change approach.
 - **Bad calls never run:** malformed JSON or missing required arguments go
@@ -40,12 +45,15 @@ user prompt
 
 | Tool          | Args                                        | Notes |
 |---------------|---------------------------------------------|-------|
-| `read_file`   | `path`, `offset?`, `limit?`                 | content truncated with a note if huge |
+| `read_file`   | `path`, `offset?`, `limit?`                 | at most 2000 lines / 50 KB a call, cut at a line boundary, with a note giving the offset to read on from; a file that fits comes back exactly as on disk |
 | `write_file`  | `path`, `content`                           | create or overwrite |
 | `edit_file`   | `path`, `old_string`, `new_string`, `replace_all?` | exact match; ambiguous (N>1, no replace_all) is an error |
 | `list_dir`    | `path`                                      | names + kind, sorted |
-| `grep`        | `pattern`, `path?`, `include?`              | native TS walk + regex; skips `node_modules`, `.git` |
+| `grep`        | `pattern`, `path?`, `include?`              | native TS walk + regex; skips `node_modules`, `.git`, `dist` |
+| `glob`        | `pattern`, `path?`                          | names at any depth, or paths when the pattern has a slash |
 | `bash`        | `command`, `timeout?`                       | own process group, empty stdin; the default 120s timeout kills the whole group; keeps the first and last ~15KB of each stream; background processes holding its output stop when darts exits |
+| `web_search`  | `query`, `count?`                           | Exa's hosted MCP endpoint; results marked untrusted |
+| `web_fetch`   | `url`, `offset?`                            | HTML to text, 40k chars a call; URLs no search returned ask first |
 
 All tools take paths relative to cwd (absolute allowed). No sandbox in v1;
 path escapes are noted but permitted.
@@ -55,6 +63,11 @@ path escapes are noted but permitted.
 - **Auto-approve:** tools marked `autoApprove: true` (`read_file`, `list_dir`, `grep`).
 - **Confirm:** `write_file`, `edit_file` (show a preview), `bash` (show command).
 - `--yolo` flag skips all confirmations.
+- **Undo:** before `write_file` or `edit_file` changes a file, the tool hands
+  its path to `ctx.checkpoint`; the REPL keeps the file's content from before
+  each turn (`src/checkpoint.ts`, last 20 turns, in memory). `/undo` puts the
+  newest turn's files back (deleting files it created) and adds a note to
+  history so the model knows. Changes made through `bash` are not tracked.
 - Confirmation prompt shows the action + a short preview; `y/N` to run. On a
   terminal only a line entered after the prompt counts, so a queued message
   can't approve a command.
@@ -82,7 +95,8 @@ src/
   config.ts    env + flags -> resolved settings
   types.ts     shared types (ToolDef, ToolResult, RunContext, Settings)
   client.ts    OpenAI adapter (chat.completions with tools, baseURL override)
-  tools.ts     the six built-in tool definitions
+  tools.ts     the built-in tool definitions (web tools in web.ts)
+  checkpoint.ts file copies from before each turn, for /undo
   registry.ts  tool registry: discovery, overrides, gate + dispatch
   loop.ts      the agent loop above
   compact.ts   summarizing older context
@@ -100,11 +114,14 @@ test/                  one *.test.ts per module + test-utils.ts helpers
   OpenRouter, Ollama, vLLM, etc.
 - **Chat Completions API, not Responses API** — far better support across
   OpenAI-compatible endpoints.
-- **No streaming in v1** — non-streaming first; add later if wanted.
+- **Streaming** — answers and tool calls stream; tool-call fragments are
+  joined by index.
 - **grep implemented natively** — no ripgrep dependency, predictable behavior.
-- **System prompt:** inspect before editing; prefer `edit_file` over
-  `write_file` for changes; verify work (read back / run tests) before
-  finishing; answer concisely.
+- **System prompt** (`BASE_PROMPT` in `src/prompt.ts`): look before
+  changing, batch independent reads, page long files, keep going until the
+  task is verified, change approach on failure, no destructive commands
+  unless asked, and treat file/command/web text as untrusted data. Then the
+  environment and AGENTS.md files.
 
 ## CLI
 
@@ -117,7 +134,8 @@ darts --help / --version
 ```
 
 REPL commands: `/clear` (reset conversation history + clear screen),
-`/session` (list sessions; load or start one by name), `/yolo` (toggle
+`/session` (list sessions; load or start one by name), `/undo` (put back
+the files the last turn changed), `/yolo` (toggle
 confirmation mode), `/exit` (quit; bare `exit`/`quit` also work). Model
 output streams live; Esc or Ctrl-C interrupts the running turn and sends
 any queued lines next (at the prompt Ctrl-C clears the input box).
@@ -165,7 +183,7 @@ the old and new frame top, so a shrunken box leaves no remnant.
 
 When the input starts with `/`, autocomplete hints ride above the frame
 (`src/commands.ts` + `hintRows` in `src/inputbox.ts`): the command list
-filtered by prefix, so `/` shows all four commands, `/c` narrows to
+filtered by prefix, so `/` shows every command, `/c` narrows to
 `/clear`, and the hint stays up while `/session`'s argument is typed. The
 hints share the frame's erase zone and never climb past the first row, so
 they leave no remnant when they vanish.

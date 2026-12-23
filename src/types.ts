@@ -26,6 +26,8 @@ export interface RunContext {
   confirm: ConfirmFn;
   /** aborts when the user cancels the turn */
   signal?: AbortSignal;
+  /** called with a file's absolute path right before a tool changes it, for /undo */
+  checkpoint?: (file: string) => Promise<void>;
 }
 
 export interface ToolDef {
@@ -33,6 +35,11 @@ export interface ToolDef {
   description: string;
   parameters: Record<string, unknown>;
   autoApprove?: boolean;
+  /**
+   * Safe to run alongside other such calls: read-only and never asks the
+   * user. Only honoured together with autoApprove.
+   */
+  concurrent?: boolean;
   /** shown before the tool's name on its line, e.g. '🌐'; default ⚙ */
   icon?: string;
   execute(args: Record<string, unknown>, ctx: RunContext): Promise<ToolResult>;

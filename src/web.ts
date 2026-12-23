@@ -235,6 +235,7 @@ export const webTools: ToolDef[] = [
       required: ['query'],
     },
     autoApprove: true,
+    concurrent: true,
     execute: webSearch,
   },
   {

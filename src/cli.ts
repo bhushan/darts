@@ -48,6 +48,7 @@ import { loadInputHistory, saveInputHistory, HISTORY_SIZE } from './history.js';
 import { REPL_COMMANDS, filterCommands } from './commands.js';
 import { cleanOutput, scriptCommand, shellNote } from './shell.js';
 import { confirmKey, confirmLine } from './confirm.js';
+import { Checkpoints, undoNote } from './checkpoint.js';
 import { Transcript, LIVE_MARK } from './transcript.js';
 import type { LiveLine } from './transcript.js';
 import type { StatusBarState } from './ui.js';
@@ -415,8 +416,12 @@ async function main(): Promise<void> {
     resolve(yes);
   }
 
+  // /undo: how the files each turn changed looked before it
+  const checkpoints = new Checkpoints();
+
   const ctx: RunContext = {
     settings,
+    checkpoint: (file) => checkpoints.remember(file),
     confirm: async (action, preview) => {
       flushMd();
       if (footerLive && rl.terminal) {
@@ -528,6 +533,7 @@ async function main(): Promise<void> {
     prior: ChatCompletionMessageParam[],
   ): Promise<AgentResult> => {
     active = new AbortController();
+    checkpoints.begin();
     if (isTTY) {
       sp.reset();
       startThinking();
@@ -944,6 +950,7 @@ async function main(): Promise<void> {
       lastIn = undefined;
       lastOut = undefined;
       await clearSession(settings.cwd, currentName);
+      checkpoints.clear();
       if (regionFlow) {
         out('\x1b[2J');
         track.reset();
@@ -972,6 +979,26 @@ async function main(): Promise<void> {
         await saveSession(settings.cwd, history, currentName);
         drawFooter();
       }
+      continue;
+    }
+    if (input === '/undo') {
+      let files: string[] | null;
+      try {
+        files = await checkpoints.undo();
+      } catch (err) {
+        outT(p.red(`undo failed: ${(err as Error).message}`) + '\n');
+        drawFooter();
+        continue;
+      }
+      if (files === null) {
+        outT(p.dim('nothing to undo') + '\n');
+      } else {
+        for (const f of files) outT(p.dim(`restored ${path.relative(settings.cwd, f) || f}`) + '\n');
+        // the model must know its edits are gone, or it builds on them
+        history = [...history, { role: 'user', content: undoNote(files, settings.cwd) }];
+        await saveSession(settings.cwd, history, currentName);
+      }
+      drawFooter();
       continue;
     }
     if (input === '/yolo') {

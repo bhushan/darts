@@ -191,6 +191,21 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
       return { answer: content, history: toHistory(convo), usage: usageSeen ? usageTotal : undefined };
     }
 
+    // A run of read-only calls that never ask the user starts all at once;
+    // a call that may write or ask splits the run, so it still sees (and
+    // is seen by) the calls around it in the order the model gave them.
+    // Results are reported and answered in that order either way.
+    const runsAlongside = (i: number): boolean => {
+      const tool = registry.get(toolCalls[i].function.name);
+      return Boolean(parsedArgs[i] && tool?.concurrent && tool.autoApprove);
+    };
+    const early = new Map<number, Promise<ToolResult>>();
+    const startBatch = (from: number): void => {
+      for (let j = from; j < toolCalls.length && runsAlongside(j); j++) {
+        if (!early.has(j)) early.set(j, registry.run(toolCalls[j].function.name, parsedArgs[j]!, toolCtx));
+      }
+    };
+
     for (const [i, call] of toolCalls.entries()) {
       // Every call needs an answer, or the next request is invalid.
       if (signal?.aborted) {
@@ -199,12 +214,15 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
       }
       const { name } = call.function;
       const args = parsedArgs[i];
+      if (runsAlongside(i)) startBatch(i);
       onTool?.(name, args ?? {});
-      const result = args
-        ? await registry.run(name, args, toolCtx)
-        : {
-            content: `error: arguments for ${name} are not a valid JSON object; they may have been cut off. Send the call again, in smaller pieces if it is large.`,
-          };
+      const result = early.has(i)
+        ? await early.get(i)!
+        : args
+          ? await registry.run(name, args, toolCtx)
+          : {
+              content: `error: arguments for ${name} are not a valid JSON object; they may have been cut off. Send the call again, in smaller pieces if it is large.`,
+            };
       onToolDone?.(name, result);
       convo.messages.push({ role: 'tool', tool_call_id: call.id, content: result.content });
     }
