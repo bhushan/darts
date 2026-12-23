@@ -1,0 +1,47 @@
+{
+  "name": "@rckstrbhushan/darts",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "A minimal CLI coding agent built from scratch on any OpenAI-compatible endpoint",
+  "license": "LicenseRef-MITNC-1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bhushan/darts.git"
+  },
+  "keywords": [
+    "cli",
+    "agent",
+    "coding-agent",
+    "llm",
+    "openai",
+    "mcp",
+    "repl"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "readme.md",
+    "DESIGN.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "dev": "tsx watch src/cli.ts",
+    "build": "tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:watch": "node --import tsx --test --watch test/*.test.ts"
+  },
+  "dependencies": {
+    "openai": "^7.82.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  },
+  "bin": {
+    "darts": "./dist/cli.js"
+  }
+}

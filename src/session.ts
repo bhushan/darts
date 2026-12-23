@@ -1,0 +1,81 @@
+import { readFileSync, readdirSync, promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+
+// Sessions live under .darts/: the default one is session.json (kept for
+// backward compatibility), named ones under sessions/<name>.json, and the
+// active one is remembered in a small `current` file.
+export function sessionFile(cwd: string, name = ''): string {
+  return name === ''
+    ? path.join(cwd, '.darts', 'session.json')
+    : path.join(cwd, '.darts', 'sessions', `${name}.json`);
+}
+
+function currentFile(cwd: string): string {
+  return path.join(cwd, '.darts', 'current');
+}
+
+export function loadSession(cwd: string, name = ''): ChatCompletionMessageParam[] | null {
+  try {
+    const raw = readFileSync(sessionFile(cwd, name), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ChatCompletionMessageParam[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSession(
+  cwd: string,
+  history: ChatCompletionMessageParam[],
+  name = '',
+): Promise<void> {
+  const file = sessionFile(cwd, name);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(history, null, 2), 'utf8');
+}
+
+export async function clearSession(cwd: string, name = ''): Promise<void> {
+  try {
+    await fs.unlink(sessionFile(cwd, name));
+  } catch {
+    // no session file to clear
+  }
+}
+
+export interface SessionInfo {
+  name: string; // '' is the default session
+  messages: number;
+}
+
+// The default session is always listed first, then named ones alphabetically.
+export function listSessions(cwd: string): SessionInfo[] {
+  const result: SessionInfo[] = [{ name: '', messages: loadSession(cwd)?.length ?? 0 }];
+  let names: string[] = [];
+  try {
+    names = readdirSync(path.join(cwd, '.darts', 'sessions'))
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => f.slice(0, -'.json'.length))
+      .sort();
+  } catch {
+    // no sessions directory yet
+  }
+  for (const name of names) {
+    result.push({ name, messages: loadSession(cwd, name)?.length ?? 0 });
+  }
+  return result;
+}
+
+export function loadCurrent(cwd: string): string {
+  try {
+    return readFileSync(currentFile(cwd), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+export async function saveCurrent(cwd: string, name: string): Promise<void> {
+  const file = currentFile(cwd);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, name, 'utf8');
+}
