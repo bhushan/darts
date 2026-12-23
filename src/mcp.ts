@@ -21,6 +21,7 @@
 // down cleanly at the end of a run.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { randomBytes, createHash } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -77,7 +78,7 @@ export interface McpOptions {
 const PROTOCOL_VERSION = '2025-06-18';
 /** what darts can speak; a server may answer with any of these */
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const CLIENT_INFO = { name: 'darts', version: '0.0.1' };
+const CLIENT_INFO = { name: 'darts', version: (createRequire(import.meta.url)('../package.json') as { version: string }).version };
 const DEFAULT_CONNECT_MS = 10_000;
 const DEFAULT_CALL_MS = 120_000;
 const CLOSE_GRACE_MS = 1_500;
