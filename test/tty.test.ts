@@ -78,7 +78,11 @@ function startToolMock(
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       requests.push(body);
-      const last = JSON.parse(body).messages.at(-1);
+      const { messages } = JSON.parse(body);
+      const last = messages.at(-1);
+      // an agent started by run_tasks writes the file its prompt names
+      const task = /^TASK write (\S+)/.exec(messages.find((m: { role: string }) => m.role === 'user')?.content ?? '')?.[1];
+      const next = task ? { name: 'write_file', arguments: JSON.stringify({ path: task, content: 'x\n' }) } : call;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       if (call === null) {
         const pieces = LONG_ANSWER.match(/.{1,4}/gs) ?? [];
@@ -92,10 +96,10 @@ function startToolMock(
           ? ch({
               role: 'assistant',
               tool_calls: [
-                { index: 0, id: 'c1', type: 'function', function: call },
+                { index: 0, id: 'c1', type: 'function', function: next },
               ],
             }) + ch({}, 'tool_calls')
-          : ch({ role: 'assistant', content: 'Done.' }) + ch({}, 'stop');
+          : ch({ role: 'assistant', content: task ? 'task finished' : 'Done.' }) + ch({}, 'stop');
       out += 'data: [DONE]\n\n';
       res.end(out);
     });
@@ -211,6 +215,32 @@ describe('cli screen (tmux)', () => {
       const screen = await waitFor('Done.');
       const toolLines = screen.split('\n').filter((l) => / edit_file /.test(l));
       assert.deepEqual(toolLines.map((l) => l.trimEnd()), ['❌ ✏️ edit_file hello.txt'], screen);
+    });
+  });
+
+  const TASKS = { name: 'run_tasks', arguments: JSON.stringify({ tasks: [
+    { name: 'one', prompt: 'TASK write one.txt' }, { name: 'two', prompt: 'TASK write two.txt' }] }) };
+
+  it('tasks ask one at a time, say who they are, and keep the screen tidy', { skip: !TMUX }, async () => {
+    await onScreen(TASKS, async (keys, waitFor, inBox, press) => {
+      keys('do both');
+      const first = await waitFor(/❯ No/);
+      assert.equal(first.match(/❯ No/g)?.length, 1, first);
+      assert.match(first, /^(one|two) · write_file: /m, first);
+      press('y');
+      const second = await waitFor(/Run\? Yes[\s\S]*❯ No/);
+      press('n');
+      const screen = await waitFor(/^Done\.$/m);
+      assert.match(second + screen, /one · write_file/);
+      assert.match(second + screen, /two · write_file/);
+      assert.match(screen, /^✅ 🧵 run_tasks one, two$/m, screen);
+      for (const name of ['one', 'two']) {
+        assert.match(screen, new RegExp(`^  ● ${name}  📝 write_file ${name}\\.txt$`, 'm'), screen);
+        assert.match(screen, new RegExp(`^  ● ${name}  ✅ task finished$`, 'm'), screen);
+      }
+      assert.equal(screen.match(/run_tasks/g)?.length, 1, screen);
+      await pause();
+      inBox();
     });
   });
 

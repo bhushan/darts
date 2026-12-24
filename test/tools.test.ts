@@ -15,7 +15,7 @@ describe('tool registry', () => {
   it('defines the built-in tools', () => {
     assert.deepEqual(
       builtinTools.map((t) => t.name).sort(),
-      ['bash', 'computer_use', 'edit_file', 'glob', 'grep', 'list_dir', 'read_file', 'web_fetch', 'web_search', 'write_file'],
+      ['bash', 'computer_use', 'edit_file', 'glob', 'grep', 'list_dir', 'read_file', 'run_tasks', 'web_fetch', 'web_search', 'write_file'],
     );
   });
 
@@ -628,6 +628,7 @@ describe('tool icons', () => {
       web_search: '🌐',
       web_fetch: '🔗',
       computer_use: '👆',
+      run_tasks: '🧵',
     });
   });
 });

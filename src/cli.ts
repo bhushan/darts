@@ -30,7 +30,9 @@ import {
   saveCurrent,
 } from './session.js';
 import type { RunContext, Settings } from './types.js';
-import { colors, buildStatusBar, toolLine, userBubble, CursorTracker } from './ui.js';
+import { colorOn, colors, buildStatusBar, toolLine, userBubble, CursorTracker } from './ui.js';
+import { TASK_COLORS, TaskColors, createTaskRunner, paint } from './tasks.js';
+import type { TaskEvent } from './tasks.js';
 import { MarkdownRenderer } from './markdown.js';
 import { Spinner } from './spinner.js';
 import { editDiff, writePreview } from './diff.js';
@@ -426,6 +428,7 @@ async function main(): Promise<void> {
     jump();
     out('\r\x1b[2K');
     outT(`Run? ${yes ? 'Yes' : 'No'}\n`);
+    for (const line of heldTaskLines.splice(0)) taskLine(line);
     if (footerLive) drawFooter();
     resolve(yes);
   }
@@ -436,25 +439,34 @@ async function main(): Promise<void> {
   const ctx: RunContext = {
     settings,
     checkpoint: (file) => checkpoints.remember(file),
-    confirm: async (action, preview) => {
-      flushMd();
-      if (footerLive && rl.terminal) {
-        // a Yes/No toggle on No: arrows and enter, or y / n
-        outT(`\n${action}: ${preview}\n`);
-        return new Promise<boolean>((resolve) => {
-          confirming = { choice: false, line: rl.line, cursor: rl.cursor, resolve };
-          drawConfirm();
-          drawFooter();
-        });
-      }
-      // On a terminal, a message queued mid-turn ("yes, and also...") must not
-      // approve a command its author never saw. Piped answers arrive early.
-      const typed = Boolean(process.stdin.isTTY);
-      const answer = await ask(`\n${action}: ${preview}\nRun? [y/N] `, typed);
-      // readline's echo is off, so print the answer (and end the line) here
-      outT(`${answer?.trim() ?? ''}\n`);
-      return answer !== null && /^y/i.test(answer.trim());
+    palette: TASK_COLORS,
+    confirm: (action, preview) => {
+      // tasks can ask at the same moment: one question at a time
+      const turn = active;
+      const answer = asking.then(() => (turn?.signal.aborted ? false : askConfirm(action, preview)));
+      asking = answer.catch(() => {});
+      return answer;
     },
+  };
+  let asking: Promise<unknown> = Promise.resolve();
+  const askConfirm = async (action: string, preview: string): Promise<boolean> => {
+    flushMd();
+    if (footerLive && rl.terminal) {
+      // a Yes/No toggle on No: arrows and enter, or y / n
+      outT(`\n${action}: ${preview}\n`);
+      return new Promise<boolean>((resolve) => {
+        confirming = { choice: false, line: rl.line, cursor: rl.cursor, resolve };
+        drawConfirm();
+        drawFooter();
+      });
+    }
+    // On a terminal, a message queued mid-turn ("yes, and also...") must not
+    // approve a command its author never saw. Piped answers arrive early.
+    const typed = Boolean(process.stdin.isTTY);
+    const answer = await ask(`\n${action}: ${preview}\nRun? [y/N] `, typed);
+    // readline's echo is off, so print the answer (and end the line) here
+    outT(`${answer?.trim() ?? ''}\n`);
+    return answer !== null && /^y/i.test(answer.trim());
   };
 
   // ---- spinner / live line ----
@@ -551,6 +563,28 @@ async function main(): Promise<void> {
     outT(p.dim(line) + '\n');
     if (wasThinking) startThinking();
   }
+
+  // What a task does, below the live run_tasks line. Held while a question
+  // is up: that sits at the end of the transcript.
+  const heldTaskLines: string[] = [];
+  function taskLine(line: string): void {
+    if (confirming) {
+      heldTaskLines.push(line);
+      return;
+    }
+    if (isTTY && liveRow && tRow === liveRow) outT('\n');
+    outT(line + '\n');
+  }
+  const taskColors = new TaskColors();
+  let taskTokens = 0; // spent by tasks in this turn
+  const onTaskEvent = (e: TaskEvent): void => {
+    const who = paint(e.task.color, `● ${e.task.name}`, colorOn);
+    if (e.kind === 'tool') taskLine(`  ${who}  ${toolLine(e.name, e.args, p, registry.get(e.name)?.icon)}`);
+    else {
+      const first = e.text.trim().split('\n')[0].replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+      taskLine(`  ${who}  ${e.ok ? '✅' : '❌'} ${first.length > 100 ? `${first.slice(0, 100)}…` : first}`);
+    }
+  };
   const mcpReady = connectMcp();
   const ignoreReady = ignoreDataDir(settings.cwd).then((added) => {
     if (added) notice('added .darts/ to .gitignore');
@@ -576,15 +610,28 @@ async function main(): Promise<void> {
       // Esc doesn't have to wait for a slow server
       const aborted = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
       await Promise.race([Promise.all([mcpReady, ignoreReady]), aborted]);
-      return await runAgent({
-        client: await getClient(),
+      const client = await getClient();
+      // re-read every turn, so edits to AGENTS.md apply at once
+      const systemPrompt = buildSystemPrompt(settings.cwd, await findInstructions(settings.cwd));
+      const runTasks = createTaskRunner({
+        client,
         settings,
-        ctx,
+        registry,
+        systemPrompt,
+        colors: taskColors,
+        onEvent: onTaskEvent,
+        onUsage: (u) => {
+          taskTokens += u.promptTokens + u.completionTokens;
+        },
+      });
+      return await runAgent({
+        client,
+        settings,
+        ctx: { ...ctx, runTasks },
         prompt: text,
         registry,
         history: prior,
-        // re-read every turn, so edits to AGENTS.md apply at once
-        systemPrompt: buildSystemPrompt(settings.cwd, await findInstructions(settings.cwd)),
+        systemPrompt,
         signal,
         onCompact: () => {
           freezeLiveForDelta();
@@ -1103,6 +1150,8 @@ async function main(): Promise<void> {
       continue;
     }
     history = result.history;
+    sessionTokens += taskTokens;
+    taskTokens = 0;
     if (result.usage) {
       sessionTokens += result.usage.promptTokens + result.usage.completionTokens;
       lastIn = result.usage.promptTokens;

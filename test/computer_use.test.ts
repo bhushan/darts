@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { changes, createComputerUse, outline } from '../plugins/lib/computer.js';
+import { TASK_COLORS } from '../src/tasks.js';
 import { makeCtx } from './test-utils.js';
 
 type Request = Record<string, unknown> & { op: string };
@@ -22,7 +23,7 @@ function setup(opts: { nodes?: Node[]; app?: typeof notes; answer?: boolean; yol
   };
   const { ctx, confirm } = makeCtx('/tmp', { answer: opts.answer, yolo: opts.yolo });
   const execute = createComputerUse({ send, sleep: async () => {} });
-  return { run: (args: Record<string, unknown>) => execute(args, ctx), sent, confirm, state, ops: () => sent.map((r) => r.op) };
+  return { run: (args: Record<string, unknown>, task?: { name: string; color: string }) => execute(args, { ...ctx, task, palette: TASK_COLORS }), sent, confirm, state, ops: () => sent.map((r) => r.op) };
 }
 
 describe('outline', () => {
@@ -107,7 +108,7 @@ describe('computer_use', () => {
     await t.run({ action: 'look', app: 'Notes' });
     await t.run({ action: 'click', element: 1, double: true });
     const click = t.sent.find((r) => r.op === 'click');
-    assert.deepEqual(click, { op: 'click', n: 1, role: 'AXButton', name: 'Send', button: 'left', double: true });
+    assert.deepEqual(click, { op: 'click', cursor: '', n: 1, role: 'AXButton', name: 'Send', button: 'left', double: true });
   });
 
   it('answers an action with what changed', async () => {
@@ -246,12 +247,210 @@ describe('computer_use', () => {
     await t.run({ action: 'look', app: 'Notes' });
     await t.run({ action: 'click', element: 1 });
     const point = t.sent.find((r) => r.op === 'point');
-    assert.deepEqual(point, { op: 'point', app: '7', label: 'click button "Send"', n: 1, role: 'AXButton', name: 'Send' });
+    assert.deepEqual(point, { op: 'point', app: '7', window: undefined, label: 'click button "Send"', cursor: '', color: '#4169E1', stay: 1.6, n: 1, role: 'AXButton', name: 'Send' });
     assert.ok(t.ops().indexOf('point') < t.ops().indexOf('click'));
     assert.equal(t.ops().at(-1), 'unpoint');
     t.confirm.answer = false;
     await t.run({ action: 'press', app: 'Notes', keys: 'cmd+s' });
     assert.deepEqual(t.ops().slice(-2), ['point', 'unpoint']);
+  });
+
+  it('gives each task a pointer of its own name and colour', async () => {
+    const t = setup({ yolo: true });
+    await t.run({ action: 'press', app: 'Notes', keys: 'a' }, { name: 'music', color: '#10B981' });
+    await t.run({ action: 'press', app: 'Notes', keys: 'b' }, { name: 'mail', color: '#F97316' });
+    const points = t.sent.filter((r) => r.op === 'point').map((r) => [r.cursor, r.color]);
+    assert.deepEqual(points, [['music', '#10B981'], ['mail', '#F97316']]);
+    assert.deepEqual(t.sent.filter((r) => r.op === 'unpoint').map((r) => r.cursor), ['music', 'mail']);
+  });
+
+  it('lets two tasks work at once in different apps, but takes turns within one', async () => {
+    const open = new Set<string>();
+    let sameApp = false;
+    let together = false;
+    const send = async (r: Request): Promise<Record<string, unknown>> => {
+      const app = String(r.app);
+      if (r.op === 'press') {
+        if (open.has(app)) sameApp = true;
+        open.add(app);
+        await new Promise((d) => setTimeout(d, 20));
+        if (open.size > 1) together = true;
+        open.delete(app);
+      }
+      return { name: app, pid: app.length, bundle: app, nodes: [], windows: 1 };
+    };
+    const { ctx } = makeCtx('/tmp', { yolo: true });
+    const execute = createComputerUse({ send: async (r) => {
+      // the helper answers with the app's pid; later requests use it as the app
+      const reply = await send(r);
+      return r.op === 'find' ? { ...reply, pid: r.app === 'Notes' ? 1 : 2 } : reply;
+    }, sleep: async () => {} });
+    const press = (app: string) => execute({ action: 'press', app, keys: 'a' }, ctx);
+    await Promise.all([press('Notes'), press('Notes'), press('Mail')]);
+    assert.equal(sameApp, false);
+    assert.equal(together, true);
+  });
+
+  it('opens a window of its own for a task, and keeps the task inside it', async () => {
+    const t = setup({ yolo: true, on: (r) => (r.op === 'open' ? { ...notes, window: r.window ? 40 : undefined } : undefined) });
+    const task = { name: 'one', color: '#10B981' };
+    await t.run({ action: 'open', app: 'Notes', url: 'https://a.dev' }, task);
+    await t.run({ action: 'look', app: 'Notes' }, task);
+    await t.run({ action: 'press', app: 'Notes', keys: 'a' }, task);
+    await t.run({ action: 'look', app: 'Notes' }, { name: 'two', color: '#F97316' });
+    await t.run({ action: 'open', app: 'Notes', url: 'https://a.dev' }); // the main agent
+    assert.deepEqual(t.sent.filter((r) => r.op === 'open').map((r) => r.window), [true, false]);
+    assert.equal(t.sent.find((r) => r.op === 'press')?.window, 40);
+    assert.deepEqual(t.sent.filter((r) => r.op === 'tree').map((r) => r.window).at(0), 40);
+    assert.equal(t.sent.filter((r) => r.op === 'tree').at(-1)?.window, undefined, 'another task sees the whole app');
+  });
+
+  it('lets tasks with their own windows act in one app at once', async () => {
+    let inside = 0;
+    let most = 0;
+    let windows = 100;
+    const send = async (r: Request): Promise<Record<string, unknown>> => {
+      if (r.op === 'press') {
+        most = Math.max(most, ++inside);
+        await new Promise((d) => setTimeout(d, 20));
+        inside--;
+      }
+      return { ...notes, nodes: [], windows: 1, ...(r.op === 'open' ? { window: ++windows } : {}) };
+    };
+    const { ctx } = makeCtx('/tmp', { yolo: true });
+    const execute = createComputerUse({ send, sleep: async () => {} });
+    await Promise.all(['a', 'b', 'c'].map(async (name) => {
+      const mine = { ...ctx, task: { name, color: '#10B981' } };
+      await execute({ action: 'open', app: 'Notes', url: 'https://a.dev' }, mine);
+      await execute({ action: 'press', app: 'Notes', keys: 'a' }, mine);
+    }));
+    assert.equal(most, 3);
+  });
+
+  it('waits for its own page in short checks, so the pages of other tasks load meanwhile', async () => {
+    const order: string[] = [];
+    const checks = new Map<number, number>();
+    let windows = 0;
+    const send = async (r: Request): Promise<Record<string, unknown>> => {
+      const w = r.op === 'open' ? ++windows : Number(r.window);
+      order.push(`${r.op} ${w}`);
+      if (r.op === 'open') return { ...notes, window: w };
+      checks.set(w, (checks.get(w) ?? 0) + 1);
+      return { ready: checks.get(w) === 3 };
+    };
+    const { ctx } = makeCtx('/tmp', { yolo: true });
+    const execute = createComputerUse({ send, sleep: () => new Promise((d) => setTimeout(d, 5)) });
+    await Promise.all(['a', 'b'].map((name) =>
+      execute({ action: 'open', app: 'Notes', url: 'https://a.dev' }, { ...ctx, task: { name, color: '#10B981' } })));
+    assert.deepEqual([...checks.values()], [3, 3]);
+    assert.ok(order.indexOf('open 2') < order.lastIndexOf('ready 1'), order.join(', '));
+  });
+
+  it('says so when its page is still loading after the wait', async () => {
+    const t = setup({ yolo: true, on: (r) => (r.op === 'open' ? { ...notes, window: 40 } : r.op === 'ready' ? { ready: false } : undefined) });
+    const res = await t.run({ action: 'open', app: 'Notes', url: 'https://a.dev' }, { name: 'one', color: '#10B981' });
+    assert.match(res.content, /still loading/);
+    assert.equal(t.ops().filter((op) => op === 'ready').length, 80);
+  });
+
+  it('never lets a task out of its own window, not even once that is closed', async () => {
+    let closed = false;
+    const t = setup({ yolo: true, on: (r) => {
+      if (r.op === 'open') { closed = false; return { ...notes, window: 40 }; }
+      if (r.op === 'press') closed = true;
+      if (r.op === 'tree' && r.window === 40 && closed) throw new Error('window-closed');
+      return undefined;
+    } });
+    const task = { name: 'one', color: '#10B981' };
+    await t.run({ action: 'open', app: 'Notes', url: 'https://a.dev' }, task);
+    await t.run({ action: 'look', app: 'Notes' }, task);
+    const res = await t.run({ action: 'press', app: 'Notes', keys: 'cmd+w' }, task);
+    assert.ok(!res.isError);
+    assert.match(res.content, /your window is closed/i);
+    const look = await t.run({ action: 'look', app: 'Notes' }, task);
+    assert.equal(look.isError, true);
+    assert.match(look.content, /closed/);
+    assert.ok(t.sent.filter((r) => r.op === 'tree').every((r) => r.window === 40), 'never reads the other windows');
+    await t.run({ action: 'open', app: 'Notes', url: 'https://a.dev' }, task);
+    assert.ok(!(await t.run({ action: 'look', app: 'Notes' }, task)).isError, 'a new window works again');
+  });
+
+  it('gives a task its own window even when it asks for the front', async () => {
+    const t = setup({ yolo: true, on: (r) => (r.op === 'open' ? { ...notes, window: 40 } : undefined) });
+    await t.run({ action: 'open', app: 'Notes', url: 'https://a.dev', front: true }, { name: 'one', color: '#10B981' });
+    assert.equal(t.sent.find((r) => r.op === 'open')?.window, true);
+  });
+
+  it('does not let a task use an element from outside its window', async () => {
+    const t = setup({ yolo: true, on: (r) => (r.op === 'open' ? { ...notes, window: 40 } : undefined) });
+    await t.run({ action: 'look', app: 'Notes' }); // the main agent sees element 1
+    const task = { name: 'one', color: '#10B981' };
+    await t.run({ action: 'open', app: 'Notes', url: 'https://a.dev' }, task);
+    const res = await t.run({ action: 'click', element: 1 }, task);
+    assert.equal(res.isError, true);
+    assert.ok(!t.ops().includes('click'));
+  });
+
+  describe('fill', () => {
+    const field = (n: number, more: Node = {}): Node => ({ n, role: 'AXTextField', name: `Field ${n}`, depth: 0, ...more });
+    const form = (bad: number[] = [], more: Node[] = []) => setup({
+      nodes: [...Array.from({ length: 20 }, (_, i) => field(i + 1)), { n: 30, role: 'AXButton', name: 'Submit', depth: 0 }, ...more],
+      on: (r, s) => {
+        if (r.op === 'click') s.nodes = [{ role: 'AXHeading', name: 'Thanks', depth: 0 }];
+        if (r.op !== 'fill') return undefined;
+        const fields = r.fields as { n: number; text: string }[];
+        s.nodes = s.nodes.map((x) => { const f = fields.find((y) => y.n === x.n); return f ? { ...x, value: f.text } : x; });
+        return { failed: bad };
+      },
+    });
+    const fields = Array.from({ length: 20 }, (_, i) => ({ element: i + 1, text: `v${i + 1}` }));
+
+    it('sends every field at once, each with a pointer of its own, then only the main one clicks', async () => {
+      const t = form();
+      await t.run({ action: 'look', app: 'Notes' });
+      const res = await t.run({ action: 'fill', fields, then_click: 30 });
+      const fills = t.sent.filter((r) => r.op === 'fill');
+      assert.equal(fills.length, 1);
+      assert.equal((fills[0].fields as unknown[]).length, 20);
+      const points = t.sent.filter((r) => r.op === 'point');
+      assert.equal(points.length, 21);
+      assert.equal(new Set(points.map((r) => r.cursor)).size, 21);
+      assert.equal(new Set(points.map((r) => r.color)).size, 21, 'every colour differs');
+      assert.equal(points[20].color, '#4169E1');
+      assert.ok(t.ops().lastIndexOf('fill') < t.ops().indexOf('click'));
+      assert.match(res.content, /filled and checked 20 of 20 fields/);
+      assert.match(res.content, /Thanks/);
+      assert.doesNotMatch(res.content, /v7/, 'values just typed are not repeated');
+    });
+
+    it('asks once for the fields, showing them all, and again for the click', async () => {
+      const t = form();
+      await t.run({ action: 'look', app: 'Notes' });
+      await t.run({ action: 'fill', fields, then_click: 30 });
+      const asked = t.confirm.calls.slice(1).map((c) => c.preview);
+      assert.equal(asked.length, 2);
+      assert.match(asked[0], /^fill 20 fields in Notes:\n {2}Field 1 = "v1"\n[\s\S]*Field 20 = "v20"$/);
+      assert.equal(asked[1], 'click button "Submit" in Notes');
+    });
+
+    it('does not click when a field did not take its text', async () => {
+      const t = form([7]);
+      await t.run({ action: 'look', app: 'Notes' });
+      const res = await t.run({ action: 'fill', fields, then_click: 30 });
+      assert.ok(!t.ops().includes('click'));
+      assert.match(res.content, /19 of 20/);
+      assert.match(res.content, /did not take its text: \[7\] text field "Field 7"/);
+      assert.match(res.content, /not clicked/);
+    });
+
+    it('refuses password fields, repeats, unknown fields and more than 20, before touching anything', async () => {
+      const t = form([], [field(21, { secure: true }), field(22)]);
+      await t.run({ action: 'look', app: 'Notes' });
+      const bad = [[], 'x', [{ element: 21, text: 'a' }], [{ element: 1, text: 'a' }, { element: 1, text: 'b' }], [{ element: 99, text: 'a' }],
+        [{ element: 1 }], [...fields, { element: 22, text: 'a' }]];
+      for (const f of bad) assert.equal((await t.run({ action: 'fill', fields: f })).isError, true, JSON.stringify(f));
+      assert.ok(!t.ops().includes('fill') && !t.ops().includes('point'));
+    });
   });
 
   it('explains a missing permission', async () => {

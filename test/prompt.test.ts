@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { buildSystemPrompt, findInstructions } from '../src/prompt.js';
+import { BASE_PROMPT, buildSystemPrompt, findInstructions } from '../src/prompt.js';
 import { withTempDir } from './test-utils.js';
 
 async function put(file: string, content: string): Promise<void> {
@@ -73,5 +73,10 @@ describe('BASE_PROMPT', () => {
     ]) {
       assert.match(BASE_PROMPT, rule);
     }
+  });
+
+  it('says what runs in parallel and what does not', () => {
+    assert.match(BASE_PROMPT, /commands, edits and computer_use run one after another/);
+    assert.match(BASE_PROMPT, /first call must be run_tasks/);
   });
 });

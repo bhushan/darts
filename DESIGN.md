@@ -54,6 +54,7 @@ user prompt
 | `grep`        | `pattern`, `path?`, `include?`              | native TS walk + regex; skips `node_modules`, `.git`, `dist`, `.darts`; reads 32 files at a time |
 | `glob`        | `pattern`, `path?`                          | names at any depth, or paths when the pattern has a slash |
 | `bash`        | `command`, `timeout?`                       | own process group, empty stdin; the default 120s timeout kills the whole group; keeps the first and last ~15KB of each stream, and saves longer output whole; background processes holding its output stop when darts exits |
+| `run_tasks`   | `tasks: [{ name, prompt }]`                 | 2 to 20 agents side by side; see Tasks |
 | `web_search`  | `query`, `count?`                           | Exa's hosted MCP endpoint; results marked untrusted |
 | `web_fetch`   | `url`, `offset?`                            | HTML to text, 40k chars a call; URLs no search returned ask first |
 | `computer_use` | `action`, then `app`, `element`, `text`, ... | macOS only; see Computer use |
@@ -75,6 +76,32 @@ path escapes are noted but permitted.
   terminal only a line entered after the prompt counts, so a queued message
   can't approve a command.
 
+## Tasks
+
+`run_tasks` runs 2 to 20 agents at the same time (`src/tasks.ts`; the plugin only
+checks its arguments). Each is a `runAgent` of its own with a fresh conversation.
+It gets the same system prompt and tool list as the main agent, so the provider's
+cache covers it, and its text comes back as the tool result.
+
+- **Who is who.** `ctx.task` carries a name and a colour. The CLI paints the
+  task's lines with it and computer_use its pointer. A name keeps its colour for
+  the session; two tasks in one run never share one; royal blue is the main
+  agent's.
+- **Questions** go through one queue in the CLI, prefixed with the task's name.
+  Task lines are held back while one is on screen.
+- **By default.** The first rule of the system prompt is to split work that can be
+  split. Model calls retry longer inside tasks, for rate limits.
+- **One place, one task at a time.** computer_use takes turns per app; different
+  apps go in parallel. A task that opens a link in a Chromium browser gets its own
+  window (`--new-window`), sees and acts only in that one, and shares no turn:
+  before keys go out, the helper makes that window the app's main one, without
+  bringing the app forward. The helper does one thing at a time, so a task waits for
+  its page in short checks and the pages load side by side. The helper runs one request at a time, but pointers move
+  on timers and the waiting happens in Node, so they glide together.
+- One level deep: `ctx.runTasks` is missing inside a task.
+- Tasks share the working directory. They are told to stay out of each other's
+  files; nothing enforces it.
+
 ## Computer use
 
 `plugins/computer_use.js` is the tool, `lib/computer.js` its logic (testable
@@ -92,14 +119,20 @@ without a Mac app), `lib/mac-helper.swift` the macOS side, and
   Background apps ignore wheel events and Command shortcuts, so scrolling works the
   scroll bar (page keys on the web), a shortcut presses its menu item, and
   replacing selects the text range.
+- **Forms go in one step.** `fill` takes up to 20 text fields: one pointer glides
+  to each, then the helper sets them all in one request and reads each back.
+  Chrome turns a value set this way into real `input` and `change` events, so no
+  field needs the focus. `then_click` runs only if every field kept its text, and
+  asks separately. One model call, where an agent per field would need twenty and
+  still take turns on the page.
 - **Actions answer with a diff** of the screen, so most steps need no second look.
   An element keeps its number while the helper runs.
 - **Safety.** One question per app before reading it, one per action. The helper
   checks that the element still has the approved role and name. Typing needs the
   field to have the focus, and Return is pressed only there. No password fields,
   no password managers, even in yolo.
-- **Pointer.** A click-through panel shows the target and the action while the
-  user is asked and while it runs.
+- **Pointer.** A click-through panel per task shows the target and the action
+  while the user is asked and while it runs.
 - **OCR** (`ocr: true`) is the fallback for apps that expose nothing: text found
   in a picture of the window, on this Mac, clicked by position.
 

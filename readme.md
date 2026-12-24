@@ -97,12 +97,24 @@ commands above the input box; they narrow as you type (`/c` → `/clear`).
 | `grep`        | regex search, skips `node_modules`, `.git`, `dist`, `.darts` |
 | `glob`        | find files by name or path pattern               |
 | `bash`        | run a shell command, captures output (asks first) |
+| `run_tasks`   | several things at once, each with its own agent, colour and pointer |
 | `web_search`  | search the web (Exa, free; `EXA_API_KEY` raises limits) |
 | `web_fetch`   | fetch a page as text; URLs no search returned ask first |
 | `computer_use` | read and operate any macOS app or browser in the background |
 
 Read-only tools (`read_file`, `list_dir`, `grep`, `glob`, `web_search`) run in
 parallel when the model asks for several at once.
+
+### Several things at once
+
+Ask for independent things together, e.g. "play some music in Spotify, and run
+the tests and fix what fails", or for the same thing many times, e.g. "compare
+this price on eight shops". darts starts an agent for each part (up to 20) and
+runs them side by side. In Chrome and other Chromium browsers each agent opens a
+window of its own, so they don't wait for each other. Each has a name and a colour of its own, on its lines in the
+terminal and on its pointer on screen; royal blue stays the main agent's. A
+question says which task asks. Esc stops them all. Each agent uses its own
+tokens.
 
 ### Computer use (macOS)
 
@@ -119,6 +131,8 @@ royal blue pointer, which shows where it is about to act and what it will do.
   Command Line Tools (`xcode-select --install`).
 - It asks once before reading an app and before every action; `/yolo` skips both.
   What it reads goes to your model.
+- A form is filled all at once, with a pointer on each field (up to 20), and is
+  submitted only after every field has been checked.
 - It never types into password fields and stays out of password managers.
 
 Each tool is one file in [`plugins/`](plugins). To add your own, copy
