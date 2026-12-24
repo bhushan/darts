@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>darts: a coding agent with up to twenty cursors</title>
 <meta name="description" content="darts is a small coding agent for your terminal. It fixes code and runs tests with any OpenAI-compatible model, and on a Mac it works in your apps, up to 20 agents at a time.">
+<meta name="theme-color" content="#0c1645">
 <link rel="canonical" href="https://bhushan.github.io/darts/">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
@@ -30,11 +31,12 @@ code,pre,kbd{font-family:var(--mono);font-size:.86em}
 pre{margin:0;overflow-x:auto;line-height:1.75}
 
 /* hero: the desktop */
-.desk{background:var(--blue);color:#fff;padding:0 var(--gut)}
+.desk{background:var(--navy);color:#fff;padding:0 var(--gut)}
 .desk a{color:#fff}
 nav{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:center;padding:20px 0}
 nav a{text-decoration:none;padding:10px 0}nav a:hover{text-decoration:underline}
-nav .home{font:700 26px/1 "Funnel Display",system-ui,sans-serif;letter-spacing:-.03em;margin-right:auto}
+nav .home{display:flex;align-items:center;gap:12px;font:700 26px/1 "Funnel Display",system-ui,sans-serif;letter-spacing:-.03em;margin-right:auto}
+.home img{display:block;width:52px;height:52px}
 .pitch{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px 5vw;align-items:end;padding:clamp(28px,5vw,72px) 0 clamp(32px,4vw,56px)}
 .pitch p{font-size:clamp(18px,1.5vw,21px);line-height:1.45}
 .get{display:flex;margin:22px 0 12px;max-width:470px;background:#fff;border-radius:6px;color:var(--navy)}
@@ -80,10 +82,10 @@ section{padding:clamp(64px,10vw,150px) var(--gut) 0}
 .rules dt{font:600 24px/1.2 "Funnel Display",system-ui,sans-serif;letter-spacing:-.015em}.rules dd{margin:6px 0 0;color:var(--soft);max-width:48ch}
 table{border-collapse:collapse;width:100%;margin-top:22px}td{padding:12px 16px 12px 0;border-top:2px solid var(--rule);overflow-wrap:anywhere}td:first-child{font-weight:600;white-space:nowrap;overflow-wrap:normal}
 .code{border-left:0;background:#edf1ff;border-radius:8px;padding:clamp(18px,2.4vw,30px);font-size:16px}
-footer{margin-top:clamp(72px,10vw,150px);background:var(--blue);color:#fff;padding:clamp(36px,5vw,72px) var(--gut)}
+footer{margin-top:clamp(72px,10vw,150px);background:var(--navy);color:#fff;padding:clamp(36px,5vw,72px) var(--gut)}
 footer a{color:#fff}footer .wrap{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px 5vw;align-items:end}
-footer strong{font:700 clamp(36px,5vw,66px)/1.02 "Funnel Display",system-ui,sans-serif;letter-spacing:-.018em}
-footer p{font-size:16px}
+footer strong{display:block;text-wrap:balance;font:700 clamp(36px,5vw,66px)/1.02 "Funnel Display",system-ui,sans-serif;letter-spacing:-.018em}
+footer p{font-size:16px}footer img{display:block;width:88px;height:88px;margin-bottom:22px}
 @media(max-width:1000px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:820px){.pitch,.split,.see,footer .wrap{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){body{font-size:17px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.f i{height:36px;line-height:32px;font-size:15px}.rules{grid-template-columns:minmax(0,1fr)}.cur b{font-size:12px;padding:4px 7px 5px}.log,.text{font-size:13px}}
@@ -92,7 +94,7 @@ footer p{font-size:16px}
 </head>
 <body>
 <header class="desk"><div class="wrap">
-<nav><a class="home" href="./">darts</a><a href="#setup">Set up</a><a href="https://github.com/bhushan/darts/blob/main/DESIGN.md">How it's built</a><a href="https://github.com/bhushan/darts">GitHub</a></nav>
+<nav><a class="home" href="./"><img src="logo.svg" alt="" width="52" height="52">darts</a><a href="#setup">Set up</a><a href="https://github.com/bhushan/darts/blob/main/DESIGN.md">How it's built</a><a href="https://github.com/bhushan/darts">GitHub</a></nav>
 <div class="pitch">
 <h1>A coding agent with up to twenty cursors</h1>
 <div>
@@ -126,7 +128,7 @@ footer p{font-size:16px}
 <div><dt>It asks before it acts</dt><dd>Writing a file, running a command, clicking a button: you say yes first. <code>--yolo</code> turns that off.</dd></div>
 <div><dt>Edits can be undone</dt><dd><code>/undo</code> puts back the files its last turn changed. What a command did stays done.</dd></div>
 <div><dt>It learns your apps</dt><dd>Steps that worked and menu shortcuts are kept in plain files you can read and edit.</dd></div>
-<div><dt>It keeps out of passwords</dt><dd>It doesn't type into password fields, and stays out of password managers.</dd></div>
+<div><dt>It keeps out of passwords</dt><dd>It doesn't type into password fields, and stays out of the password managers it knows.</dd></div>
 </dl>
 </div></section>
 <section id="setup"><div class="wrap split">
@@ -156,7 +158,7 @@ export default {
 };</pre>
 </div></section>
 </main>
-<footer><div class="wrap"><strong>Read it before you run it</strong>
+<footer><div class="wrap"><div><img src="logo.svg" alt="" width="88" height="88" loading="lazy"><strong>Read it before you run it</strong></div>
 <p>Made by Bhushan Gaikwad. <a href="https://github.com/bhushan/darts">Read the code</a> or <a href="https://github.com/bhushan/darts/issues">report a problem</a>. Free under <a href="https://github.com/bhushan/darts/blob/main/LICENSE">MITNC-1.0</a>, which is source-available, not OSI open source.</p></div></footer>
 <script>
 {
