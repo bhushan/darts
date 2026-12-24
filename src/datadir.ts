@@ -45,7 +45,7 @@ export function leadsOutside(cwd: string, file: string): string | null {
       return inside(root, real) ? null : real;
     } catch {
       // not there: a link to a file still to be created, or a new file or folder
-      if (isLink(at)) at = path.resolve(path.dirname(at), readlinkSync(at));
+      if (isLink(at)) at = path.resolve(realpathSync(path.dirname(at)), readlinkSync(at));
       else {
         rest = path.join(path.basename(at), rest);
         at = path.dirname(at);

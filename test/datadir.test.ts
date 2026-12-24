@@ -99,6 +99,12 @@ describe('links in a cloned project', () => {
       await writeFile(path.join(cwd, 'plain.txt'), '');
       assert.ok(leadsOutside(cwd, 'notes.txt')?.endsWith('/own/new.txt'));
       assert.ok(leadsOutside(cwd, 'docs/a/b.txt')?.endsWith('/own/a/b.txt'));
+      // a link inside a linked folder counts from where that folder really is
+      await mkdir(path.join(cwd, 'a', 'b', 'c'), { recursive: true });
+      await mkdir(path.join(cwd, 's'));
+      await symlink('../../../s', path.join(cwd, 'a', 'b', 'c', 'd'));
+      await symlink('../../sneaky.txt', path.join(cwd, 's', 'f'));
+      assert.ok(leadsOutside(cwd, 'a/b/c/d/f')?.endsWith('/sneaky.txt'));
       for (const fine of ['plain.txt', 'new/deep/file.txt', '.']) assert.equal(leadsOutside(cwd, fine), null, fine);
       const { ctx, confirm } = makeCtx(cwd, { answer: false });
       const registry = createRegistry([{ name: 'write_file', description: '', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: '' }) }]);

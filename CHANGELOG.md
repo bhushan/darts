@@ -11,9 +11,11 @@
   can't make darts overwrite or delete your files. A question about writing a
   file says so when the path is a link out of the project.
 - Text from the model can no longer move the cursor or rewrite a question.
-- `computer_use` never acts in terminals or the app darts runs in, shows new lines
-  it would type, and asks before it reads an app through an action.
-- Keys pressed as a question appears no longer answer it.
+- `computer_use` doesn't act in the terminals it knows or the app darts runs in,
+  shows new lines and tabs it would type, and asks before an action lets it read
+  an app.
+- Keys pressed as a question appears no longer answer it, and a typed answer has to
+  be `y` or `yes`.
 
 ### New
 
