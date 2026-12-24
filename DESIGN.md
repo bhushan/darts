@@ -134,7 +134,7 @@ without a Mac app), `lib/mac-helper.swift` the macOS side, and
 - **Pointer.** A click-through panel per task shows the target and the action
   while the user is asked and while it runs.
 - **App notes.** `lib/app-notes.js` keeps `~/.darts/apps/<bundle id>.md`: up to 30
-  one-line notes the model saved with `learn`, and the top-level menus it opened.
+  one-line notes the model saved with `learn`, and the top-level menus it opened, with their shortcuts.
   They are added to the first result about an app, once per agent, so earlier
   messages never change. Screen text could try to plant a note, so saving asks the
   user, and notes come back labelled as hints, never instructions. Menus that list

@@ -724,6 +724,20 @@ func scroll(_ request: Reply) throws -> Reply {
 }
 
 /// Walks the menu bar. Without `press`, says what the path leads to.
+/// The shortcut shown next to a menu item, written the way press takes it.
+func shortcutOf(_ item: AXUIElement) -> String {
+    let flags = attribute(item, kAXMenuItemCmdModifiersAttribute) as? Int ?? 0
+    var key = text(attribute(item, kAXMenuItemCmdCharAttribute)).lowercased()
+    if key.isEmpty || key.unicodeScalars.contains(where: { $0.value < 33 || $0.value == 127 || (0xE000...0xF8FF).contains($0.value) }) {
+        guard let code = attribute(item, kAXMenuItemCmdVirtualKeyAttribute) as? Int,
+            let name = keyCodes.filter({ $0.value == code }).keys.sorted(by: { ($0.count, $0) > ($1.count, $1) }).first else { return "" }
+        key = name
+    }
+    // Apple's flags: 1 shift, 2 option, 4 control, 8 without command, 16 with fn
+    guard flags & 16 == 0 else { return "" }
+    return ((flags & 8 == 0 ? ["cmd"] : []) + (flags & 1 != 0 ? ["shift"] : []) + (flags & 2 != 0 ? ["alt"] : []) + (flags & 4 != 0 ? ["ctrl"] : []) + [key]).joined(separator: "+")
+}
+
 func menu(_ request: Reply) throws -> Reply {
     let app = try findApp(request["app"] as? String ?? "")
     guard let bar = elementAttribute(axApp(app.processIdentifier), kAXMenuBarAttribute) else {
@@ -746,7 +760,7 @@ func menu(_ request: Reply) throws -> Reply {
     var reply = describe(app)
     let below = items(at)
     if !below.isEmpty {
-        reply["items"] = below.map { ["name": title($0), "disabled": !(attribute($0, kAXEnabledAttribute) as? Bool ?? true)] as Reply }
+        reply["items"] = below.map { ["name": title($0), "keys": shortcutOf($0), "disabled": !(attribute($0, kAXEnabledAttribute) as? Bool ?? true)] as Reply }
             .filter { !($0["name"] as! String).isEmpty }
         return reply
     }

@@ -65,6 +65,8 @@ const LONG_ANSWER =
   "Hi! How can I help you today? Whether it's a code question, debugging, or building something new, I'm ready to assist.";
 
 // call === null: answer every request with LONG_ANSWER, in small pieces.
+let screens = 0;
+
 function startToolMock(
   call: { name: string; arguments: string } | null = { name: 'read_file', arguments: '{"path":"hello.txt"}' },
   delay = 0, // ms before each answer ends, to keep a turn running
@@ -130,7 +132,8 @@ describe('cli screen (tmux)', () => {
     await withTempDir(async (cwd) => {
       await writeFile(path.join(cwd, 'hello.txt'), 'hello world\n');
       const mock = await startToolMock(call, opts.delay);
-      const sock = `darts-test-${process.pid}`;
+      // a server of its own: the last one may still be shutting down
+      const sock = `darts-test-${process.pid}-${++screens}`;
       const tmux = (...args: string[]) => execFileSync(TMUX!, ['-L', sock, ...args], { encoding: 'utf8' });
       const env = `env HOME=${cwd} TERM=xterm-256color LANG=en_US.UTF-8 OPENAI_API_KEY=k OPENAI_BASE_URL=${mock.url} AGENT_MODEL=mock`;
       try {
@@ -172,10 +175,10 @@ describe('cli screen (tmux)', () => {
       keys('hi');
       await waitFor(/· confirm ·/);
       keys('/yolo');
-      const screen = await waitFor(/· yolo ·/);
+      await waitFor(/· yolo ·/);
+      const screen = await waitFor('yolo on:'); // drawn just after the bar
       assert.ok(!screen.includes('ready to assist'), `the turn had already ended:\n${screen}`);
       assert.doesNotMatch(screen, /queued: \/yolo/, screen);
-      assert.match(screen, /yolo on:/, screen);
       keys('/yolo');
       await waitFor(/· confirm ·/);
       await waitFor('ready to assist');

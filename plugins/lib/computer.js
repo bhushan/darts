@@ -422,8 +422,12 @@ export function createComputerUse({ send, sleep, notes: memory }) {
           await askToRead(app);
           const at = await send({ op: 'menu', app: String(app.pid), path }, signal);
           if (at.items) {
-            await memory?.menu(app, path, at.items.map((/** @type {any} */ i) => clean(i.name))).catch(() => {});
-            return { content: at.items.map((/** @type {any} */ i) => clean(i.name) + (i.disabled ? ' (disabled)' : '')).join('\n') };
+            /** @type {{ name: string, keys?: string, disabled?: boolean }[]} */
+            const items = at.items;
+            /** @param {string} name @param {unknown[]} extra */
+            const line = (name, ...extra) => clean(name) + (extra.some(Boolean) ? ` (${extra.filter(Boolean).join(', ')})` : '');
+            await memory?.menu(app, path, items.map((i) => line(i.name, i.keys))).catch(() => {});
+            return { content: items.map((i) => line(i.name, i.keys, i.disabled && 'disabled')).join('\n') };
           }
           return step(app, `choose ${path.map(clean).join(' > ')}`, `chose ${path.join(' > ')}`, undefined, () => send({ op: 'menu', app: String(app.pid), window: homes.get(seenBy(app)), path, press: true }, signal));
         }

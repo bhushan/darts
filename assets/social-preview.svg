@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4169E1"/>
+      <stop offset="1" stop-color="#27408B"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+
+  <!-- subtle target rings on the right -->
+  <g fill="none" stroke="#4169E1" stroke-opacity="0.25" transform="translate(980 320)">
+    <circle r="240" stroke-width="2"/>
+    <circle r="170" stroke-width="2"/>
+    <circle r="100" stroke-width="2"/>
+    <circle r="34" fill="#4169E1" fill-opacity="0.35" stroke="none"/>
+  </g>
+
+  <!-- logo mark, left -->
+  <g transform="translate(90 200) scale(0.5)">
+    <rect x="8" y="8" width="224" height="224" rx="52" fill="url(#ring)"/>
+    <g fill="none" stroke="#FFFFFF" stroke-opacity="0.28">
+      <circle cx="120" cy="120" r="86" stroke-width="3"/>
+      <circle cx="120" cy="120" r="62" stroke-width="3"/>
+    </g>
+    <circle cx="120" cy="120" r="38" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+    <circle cx="120" cy="120" r="14" fill="#FFFFFF" fill-opacity="0.9"/>
+    <path d="M 30 190 Q 70 150 104 128" fill="none" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="7" stroke-linecap="round"/>
+    <g transform="rotate(-45 120 120)">
+      <path d="M 112 34 L 128 34 L 124 96 L 116 96 Z" fill="#FFFFFF"/>
+      <path d="M 116 96 L 124 96 L 120 112 Z" fill="#FFFFFF"/>
+      <path d="M 112 34 L 94 16 L 110 20 Z" fill="#93C5FD"/>
+      <path d="M 128 34 L 146 16 L 130 20 Z" fill="#93C5FD"/>
+    </g>
+  </g>
+
+  <!-- wordmark -->
+  <text x="250" y="345" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="150" font-weight="700" fill="#FFFFFF" letter-spacing="-4">darts</text>
+
+  <!-- tagline -->
+  <text x="256" y="420" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" fill="#94A3B8">A CLI coding agent that hits the target —</text>
+  <text x="256" y="470" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" fill="#94A3B8">any OpenAI-compatible endpoint, tools included</text>
+
+  <!-- terminal prompt hint -->
+  <text x="256" y="560" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="28" fill="#4169E1">$ darts</text>
+  <text x="392" y="560" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="28" fill="#64748B">"fix the failing tests"</text>
+</svg>

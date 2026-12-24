@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>darts: a coding agent that can also use your Mac</title>
+<meta name="description" content="A small coding agent for your terminal. It works with any OpenAI-compatible model, runs up to 20 agents at once, and operates your Mac apps in the background.">
+<link rel="canonical" href="https://bhushan.github.io/darts/">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<meta property="og:title" content="darts">
+<meta property="og:description" content="A small coding agent for your terminal that can also use your Mac.">
+<meta property="og:url" content="https://bhushan.github.io/darts/">
+<meta property="og:image" content="https://bhushan.github.io/darts/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10142a);--ink:light-dark(#141a33,#eef0fa);--soft:light-dark(#4d5573,#b3bad6);--line:light-dark(#d9deee,#2f3760);--link:light-dark(#2747b8,#9db4ff);--blue:#4169e1;--deep:#141a33}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip}
+a{color:var(--link)}:focus-visible{outline:3px solid #f97316;outline-offset:3px}
+.band{padding:clamp(40px,6vw,84px) max(5vw,18px)}.in{max-width:1120px;margin:auto}
+header{background:var(--blue);color:#fff}header a{color:#fff}
+nav{display:flex;gap:8px 24px;flex-wrap:wrap;align-items:center;padding:18px max(5vw,18px,(100vw - 1120px)/2)}nav b{display:flex;gap:10px;align-items:center;font-size:20px;margin-right:auto}nav a{text-decoration:none;padding:8px 0}nav a:hover{text-decoration:underline}
+.top{padding:clamp(28px,4vw,56px) max(5vw,18px) 0}
+h1{font-size:clamp(36px,6vw,64px);line-height:1.04;letter-spacing:-.025em;margin:0 0 18px;max-width:15ch;text-wrap:balance}
+h2{font-size:clamp(27px,3.6vw,40px);line-height:1.12;letter-spacing:-.02em;margin:0 0 16px;max-width:22ch;text-wrap:balance}h3{font-size:19px;margin:0 0 4px}
+p{max-width:62ch;margin:0 0 16px}.lead{font-size:20px;max-width:52ch}
+.get{display:flex;flex-wrap:wrap;gap:12px;margin:26px 0 8px}.get code{background:var(--deep);color:#fff;padding:13px 18px;border-radius:10px;overflow-x:auto;max-width:100%;white-space:nowrap}
+button{font:600 16px/1 inherit;font-family:inherit;min-height:48px;padding:0 20px;border:0;border-radius:10px;background:#fff;color:var(--deep);cursor:pointer}
+.pic{display:block;width:100%;max-width:1200px;height:auto;margin:14px auto 0}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:15px}
+pre{background:var(--deep);color:#e6e9f7;padding:20px;border-radius:12px;overflow-x:auto;line-height:1.7;margin:0}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(28px,5vw,72px);align-items:center}
+.asks{list-style:none;margin:28px 0 0;padding:0}.asks li{padding:18px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:6px 40px}.asks b{font-size:20px;line-height:1.35}.asks span{color:var(--soft)}
+.dark{background:var(--deep);color:#fff}.dark p,.dark dd{color:#c3c9e2}.dark a{color:#9db4ff}
+dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 48px;margin:28px 0 0}dt{font-weight:700;font-size:19px}dd{margin:4px 0 0}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:11px 14px 11px 0;border-bottom:1px solid var(--line)}td code{overflow-wrap:anywhere}
+footer{padding:32px max(5vw,18px);color:var(--soft);font-size:15px}
+@media(max-width:760px){.two,.asks li,dl{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header>
+<nav><b><img src="logo.svg" width="34" height="34" alt="">darts</b><a href="#start">Get started</a><a href="https://github.com/bhushan/darts/blob/main/DESIGN.md">Design</a><a href="https://github.com/bhushan/darts">GitHub</a></nav>
+<div class="top"><div class="in">
+<h1>A coding agent that can also use your Mac</h1>
+<p class="lead">darts lives in your terminal. It fixes code, runs your tests and works in your apps, with up to 20 agents at once and any OpenAI-compatible model.</p>
+<div class="get"><code id="cmd">npm install -g @rckstrbhushan/darts</code><button id="copy">Copy</button></div>
+<p>Node 20 or later. Operating apps needs macOS; everything else also works on Linux.</p>
+</div></div>
+<img class="pic" src="hero.svg" width="1200" height="560" alt="Named pointers in different colours fill in a form, start music and run tests at the same time.">
+</header>
+<main>
+<section class="band"><div class="in">
+<h2>Ask for one thing, or several</h2>
+<p>When the parts don't depend on each other, darts gives each one its own agent. You can tell them apart by name and colour, in the terminal and on screen.</p>
+<ul class="asks">
+<li><b>“Fix the failing tests and explain what was wrong”</b><span>Reads the code, makes the change, runs the tests again. <code>/undo</code> puts its file edits back.</span></li>
+<li><b>“Play some music in Spotify, and run the tests”</b><span>Two agents, two pointers, at the same time.</span></li>
+<li><b>“Compare this keyboard's price on these five shops”</b><span>Five agents, each in its own Chrome window, then one answer.</span></li>
+<li><b>“Fill in the form open in Chrome with my details”</b><span>Fills every text field in one go, and submits only after checking each one.</span></li>
+</ul></div></section>
+<section class="band dark"><div class="in">
+<h2>It works in your apps without taking your mouse</h2>
+<p>darts reads a window as text through the Mac's accessibility service, then presses its buttons directly. Your model never needs to see a screenshot.</p>
+<dl>
+<div><dt>Its own pointer</dt><dd>It shows where darts is about to act and what it will do. Yours stays where you left it.</dd></div>
+<div><dt>It asks first</dt><dd>Before writing a file, running a command or clicking, unless you turn that off.</dd></div>
+<div><dt>It remembers apps</dt><dd>Steps that worked and menu shortcuts are kept in plain files you can edit.</dd></div>
+<div><dt>Passwords are off limits</dt><dd>It never types into password fields and stays out of password managers.</dd></div>
+</dl></div></section>
+<section class="band" id="start"><div class="in two">
+<div><h2>Bring your own model</h2>
+<p>Set an address and a key. The model has to support tool calls.</p>
+<table><tr><th>Service</th><th>OPENAI_BASE_URL</th></tr>
+<tr><td>OpenAI</td><td>not needed</td></tr>
+<tr><td>OpenRouter</td><td><code>https://openrouter.ai/api/v1</code></td></tr>
+<tr><td>Ollama</td><td><code>http://localhost:11434/v1</code></td></tr>
+<tr><td>LM Studio</td><td><code>http://localhost:1234/v1</code></td></tr>
+<tr><td>vLLM</td><td><code>http://localhost:8000/v1</code></td></tr></table></div>
+<pre>npm install -g @rckstrbhushan/darts
+export OPENAI_API_KEY=sk-...
+
+cd your-project
+darts "fix the failing tests"
+
+# or start a conversation
+darts</pre>
+</div></section>
+<section class="band" style="padding-top:0"><div class="in two">
+<pre>// plugins/now.js
+export default {
+  name: 'now',
+  description: 'Return the current time.',
+  parameters: { type: 'object', properties: {} },
+  async execute() {
+    return { content: new Date().toISOString() };
+  },
+};</pre>
+<div><h2>Add a tool in one file</h2>
+<p>Put a JavaScript file in your project's <code>plugins</code> folder and the model can use it. The built-in tools are made the same way, so you can read every one. MCP servers work too.</p>
+<p><a href="https://github.com/bhushan/darts/tree/main/plugins">See the built-in tools</a></p></div>
+</div></section>
+</main>
+<footer><div class="in">Made by Bhushan Gaikwad. Free to use and change under <a href="https://github.com/bhushan/darts/blob/main/LICENSE">MITNC-1.0</a>, which is source-available, not OSI open source. <a href="https://github.com/bhushan/darts/issues">Report a problem</a></div></footer>
+<script>
+{const b=document.getElementById('copy');b.onclick=async()=>{try{await navigator.clipboard.writeText(document.getElementById('cmd').textContent);b.textContent='Copied'}catch{b.textContent='Press cmd+C';getSelection().selectAllChildren(document.getElementById('cmd'))}setTimeout(()=>b.textContent='Copy',1800)}}
+</script>
+</body>
+</html>
