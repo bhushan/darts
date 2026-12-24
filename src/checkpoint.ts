@@ -29,7 +29,8 @@ export class Checkpoints {
     } catch {
       before = null;
     }
-    turn.set(file, before);
+    // another task may have got here first, before either changed the file
+    if (!turn.has(file)) turn.set(file, before);
   }
 
   /** Restores the newest turn that changed files; the files restored, or null if none. */

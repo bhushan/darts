@@ -8,12 +8,13 @@ export default {
   icon: '👆',
   description: `Read and operate any macOS app, browsers included, in the background, with the user's own windows and sign-ins. Prefer another tool when one can do the job (web_fetch for a public page, bash for files and commands).
 look shows a window as text, with a [number] on everything you can act on; web pages come whole, not just the visible part. click and type take that number as element. Each action answers with what changed, so look again only when you need more.
-Actions: apps (what is running); open (app and/or url; front: true only if the app must be in front); look (app; find to filter, element for one element's full text, ocr: true if an app shows nothing); click (element; double, right); type (element, text, added at the end; replace, submit); press (app, keys; no system-wide shortcuts); scroll (app or element, pages); menu (app, path like "File > Export"; a partial path lists the items).
+Actions: apps (what is running); open (app and/or url; front: true only if the app must be in front); look (app; find to filter, element for one element's full text, ocr: true if an app shows nothing); click (element; double, right); type (element, text, added at the end; replace, submit); fill (fields: every text field of a form in one call, all filled at the same moment and checked; then_click: the submit button, clicked only if all of them took their text); press (app, keys; no system-wide shortcuts); scroll (app or element, pages); menu (app, path like "File > Export"; a partial path lists the items).
+For a form always use one fill, never type field by field or run_tasks.
 Never send, buy, delete or post anything the user did not ask for.`,
   parameters: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['apps', 'open', 'look', 'click', 'type', 'press', 'scroll', 'menu'] },
+      action: { type: 'string', enum: ['apps', 'open', 'look', 'click', 'type', 'fill', 'press', 'scroll', 'menu'] },
       app: { type: 'string', description: 'App name, e.g. "Google Chrome".' },
       element: { type: 'number', description: 'A [number] from look.' },
       url: { type: 'string', description: 'open: an http(s) address.' },
@@ -21,6 +22,12 @@ Never send, buy, delete or post anything the user did not ask for.`,
       find: { type: 'string', description: 'look: only lines containing this text.' },
       ocr: { type: 'boolean', description: 'look: read the front window from a picture.' },
       text: { type: 'string', description: 'type: the text.' },
+      fields: {
+        type: 'array',
+        description: 'fill: up to 20; the text replaces what is there.',
+        items: { type: 'object', properties: { element: { type: 'number' }, text: { type: 'string' } }, required: ['element', 'text'] },
+      },
+      then_click: { type: 'number', description: 'fill: the [number] of the button to click afterwards.' },
       replace: { type: 'boolean', description: 'type: replace what is there instead of adding to it.' },
       submit: { type: 'boolean', description: 'type: press return afterwards.' },
       double: { type: 'boolean' },

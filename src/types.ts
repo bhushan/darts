@@ -28,6 +28,18 @@ export interface OutputFile {
   close(): Promise<string | null>;
 }
 
+/** One of several agents working at the same time. */
+export interface TaskInfo {
+  name: string;
+  /** #rrggbb: its lines in the terminal and its pointer on screen */
+  color: string;
+}
+
+export type TaskRunner = (
+  tasks: { name: string; prompt: string }[],
+  ctx: RunContext,
+) => Promise<{ name: string; ok: boolean; text: string }[]>;
+
 export interface RunContext {
   settings: Settings;
   confirm: ConfirmFn;
@@ -37,6 +49,12 @@ export interface RunContext {
   checkpoint?: (file: string) => Promise<void>;
   /** opens a file under .darts/outputs/ for output too long to return */
   openOutput?: () => OutputFile;
+  /** set when a task runs the tool, not the main agent */
+  task?: TaskInfo;
+  /** #rrggbb colours that are easy to tell apart, for pointers */
+  palette?: string[];
+  /** runs agents side by side; missing inside a task */
+  runTasks?: TaskRunner;
 }
 
 export interface ToolDef {

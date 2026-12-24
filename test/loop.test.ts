@@ -198,7 +198,7 @@ describe('runAgent basics', () => {
   it('passes every built-in tool schema to the model', async () => {
     await runWith([{ content: 'ok' }], 'hi', {}, async ({ requests }) => {
       const names = (requests[0].tools ?? []).map((t) => t.function.name).sort();
-      assert.deepEqual(names, ['bash', 'computer_use', 'edit_file', 'glob', 'grep', 'list_dir', 'read_file', 'web_fetch', 'web_search', 'write_file']);
+      assert.deepEqual(names, ['bash', 'computer_use', 'edit_file', 'glob', 'grep', 'list_dir', 'read_file', 'run_tasks', 'web_fetch', 'web_search', 'write_file']);
       assert.ok((requests[0].tools ?? []).every((t) => t.type === 'function'));
       assert.equal(requests[0].stream, true);
     });

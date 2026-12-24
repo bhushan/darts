@@ -39,6 +39,7 @@ export function makePalette(color: boolean): Palette {
   };
 }
 
+export const colorOn = !noColor;
 export const colors: Palette = makePalette(!noColor);
 
 export function formatTokens(n: number): string {
@@ -130,6 +131,8 @@ export function toolBrief(name: string, args: Record<string, unknown>): string {
       return clip(String(args.query ?? ''));
     case 'web_fetch':
       return clip(String(args.url ?? ''));
+    case 'run_tasks':
+      return clip((Array.isArray(args.tasks) ? args.tasks : []).map((t) => String(t?.name ?? '?')).join(', '));
     case 'computer_use': {
       const element = args.element === undefined ? undefined : `[${String(args.element)}]`;
       const parts = [args.action, args.app, element, args.url ?? args.text ?? args.keys ?? args.path ?? args.find];

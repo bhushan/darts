@@ -12,6 +12,9 @@ struct Failure: Error { let message: String }
 
 typealias Reply = [String: Any]
 
+/// Waits while the pointers keep moving.
+func pause(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+
 let maxNodes = 8000
 let walkSeconds = 6.0
 
@@ -181,18 +184,52 @@ func windows(_ app: AXUIElement) -> [AXUIElement] {
     return out
 }
 
-func hasPage(_ root: AXUIElement, limit: Int = 400) -> Bool {
+func hasPage(_ root: AXUIElement) -> Bool { page(root).map { !elements($0, kAXChildrenAttribute).isEmpty } ?? false }
+
+func isLoaded(_ window: AXUIElement) -> Bool {
+    guard let page = page(window), !elements(page, kAXChildrenAttribute).isEmpty else { return false }
+    return attribute(page, "AXLoaded") as? Bool ?? true
+}
+
+func page(_ root: AXUIElement, limit: Int = 400) -> AXUIElement? {
     var queue = [root]
     var i = 0
     while i < queue.count, i < limit {
         let el = queue[i]
         i += 1
-        if text(attribute(el, kAXRoleAttribute)) == "AXWebArea" {
-            return !elements(el, kAXChildrenAttribute).isEmpty
-        }
+        if text(attribute(el, kAXRoleAttribute)) == "AXWebArea" { return el }
         queue.append(contentsOf: elements(el, kAXChildrenAttribute))
     }
-    return false
+    return nil
+}
+
+func isChromium(_ app: URL?) -> Bool {
+    let frameworks = app?.appendingPathComponent("Contents/Frameworks").path ?? ""
+    return ((try? FileManager.default.contentsOfDirectory(atPath: frameworks)) ?? []).contains {
+        // Spotify and others embed Chromium, with the helpers kept elsewhere
+        $0 == "Chromium Embedded Framework.framework" || $0.hasSuffix("Framework.framework")
+            && FileManager.default.fileExists(atPath: "\(frameworks)/\($0)/Versions/Current/Helpers")
+    }
+}
+
+/// The window a request is limited to, if any.
+func ownWindow(_ request: Reply) throws -> AXUIElement? {
+    guard let n = request["window"] as? Int else { return nil }
+    guard case .element(let el, _)? = targets[n]?.target, attribute(el, kAXRoleAttribute) != nil else {
+        throw Failure(message: "window-closed")
+    }
+    return el
+}
+
+/// Keys go to an app's main window, so make it `window`. The app stays where it is.
+func makeMain(_ window: AXUIElement, _ pid: pid_t) throws {
+    let app = axApp(pid)
+    func isMain() -> Bool {
+        (elementAttribute(app, kAXFocusedWindowAttribute) ?? elementAttribute(app, kAXMainWindowAttribute)).map { CFEqual($0, window) } ?? false
+    }
+    if isMain() { return }
+    _ = set(window, kAXMainAttribute, kCFBooleanTrue)
+    guard waitFor(1, isMain) else { throw Failure(message: "could not switch to that window") }
 }
 
 /// Chromium and Electron build their page tree only once asked to.
@@ -204,18 +241,14 @@ func wake(_ app: NSRunningApplication, _ el: AXUIElement) {
     let frameworks = app.bundleURL?.appendingPathComponent("Contents/Frameworks").path ?? ""
     let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks)) ?? []
     let electron = names.contains { $0.hasPrefix("Electron Framework") }
-    let chromium = names.contains {
-        // Spotify and others embed Chromium, with the helpers kept elsewhere
-        $0 == "Chromium Embedded Framework.framework" || $0.hasSuffix("Framework.framework")
-            && FileManager.default.fileExists(atPath: "\(frameworks)/\($0)/Versions/Current/Helpers")
-    }
+    let chromium = isChromium(app.bundleURL)
     guard electron || chromium else { woken[pid] = ""; return }
     let name = electron ? "AXManualAccessibility" : "AXEnhancedUserInterface"
     let already = attribute(el, name) as? Bool ?? false
     woken[pid] = already ? "" : name
     if !already { _ = set(el, name, kCFBooleanTrue) }
     let deadline = Date().addingTimeInterval(3)
-    while Date() < deadline, !windows(el).contains(where: { hasPage($0) }) { usleep(100_000) }
+    while Date() < deadline, !windows(el).contains(where: { hasPage($0) }) { pause(0.1) }
 }
 
 func sleepAgain() {
@@ -224,7 +257,7 @@ func sleepAgain() {
 
 // MARK: - Reading
 
-func tree(_ app: NSRunningApplication) throws -> Reply {
+func tree(_ app: NSRunningApplication, only: AXUIElement?) throws -> Reply {
     let pid = app.processIdentifier
     let root = axApp(pid)
     wake(app, root)
@@ -264,7 +297,7 @@ func tree(_ app: NSRunningApplication) throws -> Reply {
         for child in i.children { walk(child, depth: next, parent: act || i.role == "AXHeading" ? label : "", web: web) }
     }
 
-    let all = windows(root)
+    let all = only.map { [$0] } ?? windows(root)
     for w in all { walk(w, depth: 0, parent: "", web: false) }
     var reply = describe(app)
     reply["windows"] = all.count
@@ -344,7 +377,7 @@ func mouse(_ pid: pid_t, at p: CGPoint, right: Bool = false, clicks: Int = 1) th
             // name the window (fields 91 and 92) or AppKit cannot route it.
             for field in [91, 92] { e.setIntegerValueField(CGEventField(rawValue: UInt32(field))!, value: Int64(window.id)) }
             e.postToPid(pid)
-            usleep(30_000)
+            pause(0.03)
         }
     }
 }
@@ -394,7 +427,7 @@ func press(_ pid: pid_t, _ key: String, _ modifiers: [String]) throws {
         }
         e.flags = flags
         e.postToPid(pid)
-        usleep(20_000)
+        pause(0.02)
     }
 }
 
@@ -441,7 +474,7 @@ func typeKeys(_ pid: pid_t, _ string: String) throws {
             e.flags = []
             e.postToPid(pid)
         }
-        usleep(4_000)
+        pause(0.004)
     }
 }
 
@@ -491,7 +524,7 @@ func click(_ request: Reply) throws -> Reply {
             if textRoles.contains(role), set(el, kAXFocusedAttribute, kCFBooleanTrue) { return ["via": "accessibility"] }
             if settable(el, kAXSelectedAttribute), set(el, kAXSelectedAttribute, kCFBooleanTrue) { return ["via": "accessibility"] }
         }
-        if can.contains("AXScrollToVisible") { AXUIElementPerformAction(el, "AXScrollToVisible" as CFString); usleep(150_000) }
+        if can.contains("AXScrollToVisible") { AXUIElementPerformAction(el, "AXScrollToVisible" as CFString); pause(0.15) }
         guard let f = frame(el), f.width > 0 else { throw Failure(message: "that element has no place on screen") }
         try mouse(pid, at: center(f), right: right, clicks: clicks)
         return ["via": "pointer event"]
@@ -502,7 +535,7 @@ func waitFor(_ seconds: Double, _ test: () -> Bool) -> Bool {
     let deadline = Date().addingTimeInterval(seconds)
     repeat {
         if test() { return true }
-        usleep(40_000)
+        pause(0.04)
     } while Date() < deadline
     return false
 }
@@ -568,6 +601,7 @@ func insert(_ request: Reply) throws -> Bool {
         }
     }
     let app = axApp(pid)
+    if let window = elementAttribute(el, kAXWindowAttribute) { try makeMain(window, pid) }
     guard focus(el, app) else { throw Failure(message: "could not focus that field, so nothing was typed; click it first") }
     if replace, !old.isEmpty {
         // Cmd+A does nothing in an app that is not in front; select directly.
@@ -585,6 +619,35 @@ func insert(_ request: Reply) throws -> Bool {
         return true
     }
     return false
+}
+
+/// Sets every field in one go, then reads each back. Chrome passes a value set
+/// this way to the page as a real input event, so none needs the focus.
+func fill(_ request: Reply) throws -> Reply {
+    let fields = request["fields"] as? [Reply] ?? []
+    // all must still be what the user approved, before any is touched
+    let found = try fields.map { field -> AXUIElement in
+        guard case .element(let el, _) = try resolve(field).target else { throw Failure(message: "fill needs text fields") }
+        if info(el, children: false)?.secure == true { throw Failure(message: "that is a password field; ask the user to type it") }
+        return el
+    }
+    func holds(_ i: Int) -> Bool {
+        text(attribute(found[i], kAXValueAttribute)).trimmingCharacters(in: .whitespacesAndNewlines)
+            == (fields[i]["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    for i in fields.indices {
+        _ = set(found[i], kAXValueAttribute, (fields[i]["text"] as? String ?? "") as CFString)
+        pointers[fields[i]["cursor"] as? String ?? ""]?.ripple()
+    }
+    _ = waitFor(0.6) { fields.indices.allSatisfy(holds) }
+    // some editors take only real typing: one at a time for those
+    for i in fields.indices where !holds(i) {
+        var one = fields[i]
+        one["replace"] = true
+        _ = try? insert(one)
+    }
+    pause(0.1) // a page can still change or reject what it was given
+    return ["failed": fields.indices.filter { !holds($0) }.compactMap { fields[$0]["n"] as? Int }]
 }
 
 func scrollArea(in root: AXUIElement) -> AXUIElement? {
@@ -608,7 +671,9 @@ func scroll(_ request: Reply) throws -> Reply {
     let app = try findApp(request["app"] as? String ?? "")
     let pid = app.processIdentifier
     let pages = request["pages"] as? Double ?? 1
-    guard let window = windows(axApp(pid)).first else { throw Failure(message: "this app has no open windows") }
+    let own = try ownWindow(request)
+    guard let window = own ?? windows(axApp(pid)).first else { throw Failure(message: "this app has no open windows") }
+    if let own { try makeMain(own, pid) }
     var area: AXUIElement?
     var web = hasPage(window)
     if request["n"] != nil {
@@ -632,7 +697,7 @@ func scroll(_ request: Reply) throws -> Reply {
         if let button = elements(bar, kAXChildrenAttribute).first(where: { text(attribute($0, kAXSubroleAttribute)) == part }) {
             for _ in 0..<times {
                 AXUIElementPerformAction(button, kAXPressAction as CFString)
-                usleep(60_000)
+                pause(0.06)
             }
         } else {
             let content = elements(area, kAXChildrenAttribute).compactMap { frame($0)?.height }.max() ?? 0
@@ -653,7 +718,7 @@ func scroll(_ request: Reply) throws -> Reply {
     }
     for _ in 0..<times {
         try press(pid, pages < 0 ? "pageup" : "pagedown", [])
-        usleep(120_000)
+        pause(0.12)
     }
     return [:]
 }
@@ -687,6 +752,7 @@ func menu(_ request: Reply) throws -> Reply {
     }
     reply["leaf"] = title(at)
     if request["press"] as? Bool == true {
+        if let own = try ownWindow(request) { try makeMain(own, app.processIdentifier) }
         guard attribute(at, kAXEnabledAttribute) as? Bool ?? true else { throw Failure(message: "\"\(title(at))\" is disabled right now. Some items work only while the app is in front: use open with front: true, then try again") }
         let err = AXUIElementPerformAction(at, kAXPressAction as CFString)
         guard err == .success || err == .cannotComplete else { throw Failure(message: "the menu item did not respond") }
@@ -697,13 +763,18 @@ func menu(_ request: Reply) throws -> Reply {
 func open(_ request: Reply) throws -> Reply {
     let config = NSWorkspace.OpenConfiguration()
     config.activates = request["front"] as? Bool ?? false
-    let done = DispatchSemaphore(value: 0)
+    var done = false
     var opened: NSRunningApplication?
     var problem: String?
     let finish: (NSRunningApplication?, Error?) -> Void = { app, err in
-        opened = app
-        problem = err?.localizedDescription
-        done.signal()
+        DispatchQueue.global().async {
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                opened = app
+                problem = err?.localizedDescription
+                done = true
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
     }
     let name = request["app"] as? String ?? ""
     let link = (request["url"] as? String).flatMap(URL.init(string:))
@@ -717,6 +788,32 @@ func open(_ request: Reply) throws -> Reply {
         }
         guard place != nil else { throw Failure(message: "no app called \(name) is installed") }
     }
+    // A task gets a browser window of its own, so several can work in one browser.
+    if request["window"] as? Bool == true, let link, AXIsProcessTrusted(),
+        let browser = place ?? NSWorkspace.shared.urlForApplication(toOpen: link), isChromium(browser),
+        let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL == browser && $0.activationPolicy == .regular }) {
+        let el = axApp(running.processIdentifier)
+        wake(running, el)
+        let before = windows(el)
+        let front = NSWorkspace.shared.frontmostApplication
+        config.createsNewApplicationInstance = true // it hands the link to the running one and quits
+        config.arguments = ["--new-window", link.absoluteString]
+        NSWorkspace.shared.openApplication(at: browser, configuration: config) { _, _ in }
+        var fresh: AXUIElement?
+        _ = waitFor(8) {
+            fresh = windows(el).first { w in !before.contains { CFEqual($0, w) } }
+            return fresh != nil
+        }
+        // the browser comes forward for a new window: hand the front back
+        if let front, front.processIdentifier != running.processIdentifier {
+            _ = waitFor(0.4) { running.isActive }
+            _ = set(axApp(front.processIdentifier), kAXFrontmostAttribute, kCFBooleanTrue)
+        }
+        guard let fresh else { throw Failure(message: "the browser did not open a new window") }
+        var reply = describe(running)
+        reply["window"] = number(fresh, pid: running.processIdentifier, web: false)
+        return reply
+    }
     if let link, let place {
         NSWorkspace.shared.open([link], withApplicationAt: place, configuration: config, completionHandler: finish)
     } else if let link {
@@ -726,7 +823,7 @@ func open(_ request: Reply) throws -> Reply {
     } else {
         throw Failure(message: "open needs an app or a url")
     }
-    if done.wait(timeout: .now() + 20) == .timedOut { throw Failure(message: "the app did not open in 20 seconds") }
+    if !waitFor(20, { done }) { throw Failure(message: "the app did not open in 20 seconds") }
     guard let opened else { throw Failure(message: problem ?? "it did not open") }
     let el = axApp(opened.processIdentifier)
     _ = waitFor(5) { !windows(el).isEmpty }
@@ -740,11 +837,10 @@ func open(_ request: Reply) throws -> Reply {
 final class PointerView: NSView {
     static let size = CGSize(width: 860, height: 110)
     static let tip = CGPoint(x: 430, y: 80)
-    /// royal blue, lit from the top left
-    static let color = NSColor(srgbRed: 0.255, green: 0.412, blue: 0.882, alpha: 1)
-    static let light = NSColor(srgbRed: 0.47, green: 0.63, blue: 1, alpha: 1)
-    static let deep = NSColor(srgbRed: 0.13, green: 0.25, blue: 0.74, alpha: 1)
-
+    /// lit from the top left
+    var color = NSColor.systemBlue
+    /// the task it belongs to; empty for the main agent
+    var who = ""
     var app = ""
     var label = ""
     /// 0 to 1 while a click ripples out, nil otherwise
@@ -774,9 +870,9 @@ final class PointerView: NSView {
         if let ripple {
             let r = 5 + 21 * ripple
             let ring = NSBezierPath(ovalIn: CGRect(x: t.x - r, y: t.y - r, width: r * 2, height: r * 2))
-            Self.color.withAlphaComponent(0.28 * (1 - ripple)).setFill()
+            color.withAlphaComponent(0.28 * (1 - ripple)).setFill()
             ring.fill()
-            Self.color.withAlphaComponent(0.9 * (1 - ripple)).setStroke()
+            color.withAlphaComponent(0.9 * (1 - ripple)).setStroke()
             ring.lineWidth = 2
             ring.stroke()
             // a white rim keeps the ring visible on blue
@@ -794,14 +890,17 @@ final class PointerView: NSView {
         NSColor.white.setStroke()
         shape.stroke()
         NSGraphicsContext.restoreGraphicsState()
-        NSGradient(colorsAndLocations: (Self.light, 0), (Self.color, 0.45), (Self.deep, 1))!.draw(in: shape, angle: -60)
+        NSGradient(colorsAndLocations: (color.blended(withFraction: 0.32, of: .white)!, 0), (color, 0.45), (color.blended(withFraction: 0.3, of: .black)!, 1))!.draw(in: shape, angle: -60)
 
-        guard !label.isEmpty else { return }
+        guard !(who + app + label).isEmpty else { return }
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        let words = NSMutableAttributedString(string: app, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
-        words.append(NSAttributedString(string: "   " + label, attributes: [
+        let words = NSMutableAttributedString(string: who.isEmpty || (app + label).isEmpty ? who : who + "   ", attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+            .foregroundColor: color.blended(withFraction: 0.25, of: .white)!])
+        words.append(NSAttributedString(string: app, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white]))
+        words.append(NSAttributedString(string: label.isEmpty ? "" : "   " + label, attributes: [
             .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.white.withAlphaComponent(0.78)]))
         words.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: words.length))
         let width = min(ceil(words.size().width) + 1, 360)
@@ -824,100 +923,133 @@ final class PointerView: NSView {
     }
 }
 
-let pointer: NSPanel = {
-    let panel = NSPanel(contentRect: CGRect(origin: .zero, size: PointerView.size),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.contentView = PointerView(frame: CGRect(origin: .zero, size: PointerView.size))
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-    panel.ignoresMouseEvents = true
-    panel.hidesOnDeactivate = false
-    panel.level = .statusBar
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    return panel
-}()
-var hideTimer: Timer?
+func color(_ hex: String) -> NSColor {
+    let n = Int(hex.dropFirst(), radix: 16) ?? 0x4169E1
+    return NSColor(srgbRed: CGFloat(n >> 16 & 255) / 255, green: CGFloat(n >> 8 & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
+}
 
-func pump(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+/// One per task. Everything moves on timers, so several can move at once.
+final class Pointer {
+    private let panel: NSPanel
+    private let view = PointerView(frame: CGRect(origin: .zero, size: PointerView.size))
+    private var motion: Timer?
+    private var ring: Timer?
+    private var hiding: Timer?
+    private var stay = 1.6
 
-let pointerView = pointer.contentView as! PointerView
+    init(who: String) {
+        view.who = who
+        panel = NSPanel(contentRect: view.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.contentView = view
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    }
 
-/// Runs `step` with 0...1 over `seconds`, at the display's pace.
-func animate(_ seconds: Double, _ step: (CGFloat) -> Void) {
-    let start = Date()
-    var t = 0.0
-    while t < 1 {
-        t = min(1, Date().timeIntervalSince(start) / seconds)
-        step(CGFloat(t))
-        pump(1.0 / 120)
+    func rename(_ who: String) { view.who = who }
+
+    /// Runs `step` with 0...1 over `seconds`, then `done`.
+    private func animate(_ seconds: Double, _ step: @escaping (CGFloat) -> Void, done: @escaping () -> Void = {}) -> Timer {
+        let start = Date()
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { timer in
+            let t = min(1, Date().timeIntervalSince(start) / seconds)
+            step(CGFloat(t))
+            if t >= 1 { timer.invalidate(); done() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    /// Glides to `point` (from the top left of the main screen, as elsewhere
+    /// here); returns how long that takes.
+    func show(at point: CGPoint, app: String, label: String, color: NSColor, stay: Double) -> Double {
+        hiding?.invalidate()
+        motion?.invalidate()
+        self.stay = stay
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        let end = CGPoint(x: point.x - PointerView.tip.x, y: height - point.y - PointerView.tip.y)
+        let appearing = !panel.isVisible
+        // it starts a little way off, never from the user's own pointer
+        let start = appearing ? CGPoint(x: end.x + 90, y: end.y - 70) : panel.frame.origin
+        view.app = app
+        view.label = label
+        view.color = color
+        view.needsDisplay = true
+        panel.alphaValue = appearing ? 0 : 1
+        panel.setFrameOrigin(start)
+        panel.orderFrontRegardless()
+        let dx = end.x - start.x, dy = end.y - start.y
+        let distance = hypot(dx, dy)
+        let bend = min(60, distance * 0.12)
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let seconds = still || distance < 1 ? 0.02 : min(0.55, 0.28 + distance / 4000)
+        motion = animate(seconds, { [panel] t in
+            let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+            // a slight arc, the way a hand moves
+            let arc = sin(eased * .pi) * bend / max(distance, 1)
+            panel.setFrameOrigin(CGPoint(x: start.x + dx * eased - dy * arc, y: start.y + dy * eased + dx * arc))
+            if appearing { panel.alphaValue = min(1, t * 2.5) }
+        }, done: { [panel, view] in
+            panel.alphaValue = 1
+            view.needsDisplay = true // the label may now fit on the other side
+        })
+        return seconds
+    }
+
+    func ripple() {
+        guard panel.isVisible else { return }
+        ring?.invalidate()
+        ring = animate(0.32, { [view] t in
+            view.ripple = 1 - pow(1 - t, 2)
+            view.needsDisplay = true
+        }, done: { [view] in
+            view.ripple = nil
+            view.needsDisplay = true
+        })
+    }
+
+    /// A task's pointer rests where it last acted until its next step.
+    func hideSoon() {
+        hiding?.invalidate()
+        let timer = Timer(timeInterval: stay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.motion?.invalidate()
+            self.motion = self.animate(0.2, { [panel = self.panel] t in panel.alphaValue = 1 - t },
+                                       done: { [panel = self.panel] in panel.orderOut(nil) })
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hiding = timer
     }
 }
 
-/// Glides to `point` (from the top left of the main screen, as elsewhere here).
-func showPointer(at point: CGPoint, app: String, label: String) {
-    hideTimer?.invalidate()
-    let height = NSScreen.screens.first?.frame.height ?? 0
-    let end = CGPoint(x: point.x - PointerView.tip.x, y: height - point.y - PointerView.tip.y)
-    let appearing = !pointer.isVisible
-    // it starts a little way off, never from the user's own pointer
-    let start = appearing ? CGPoint(x: end.x + 90, y: end.y - 70) : pointer.frame.origin
-    pointerView.app = app
-    pointerView.label = label
-    pointerView.ripple = nil
-    pointerView.needsDisplay = true
-    pointer.alphaValue = appearing ? 0 : 1
-    pointer.setFrameOrigin(start)
-    pointer.orderFrontRegardless()
-    let dx = end.x - start.x, dy = end.y - start.y
-    let distance = hypot(dx, dy)
-    let bend = min(60, distance * 0.12)
-    let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    animate(still || distance < 1 ? 0.01 : min(0.55, 0.28 + distance / 4000)) { t in
-        let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
-        // a slight arc, the way a hand moves
-        let arc = sin(eased * .pi) * bend / max(distance, 1)
-        pointer.setFrameOrigin(CGPoint(x: start.x + dx * eased - dy * arc, y: start.y + dy * eased + dx * arc))
-        if appearing { pointer.alphaValue = min(1, t * 2.5) }
-    }
-    pointer.alphaValue = 1
-    pointerView.needsDisplay = true
-    pump(0.02)
-}
-
-func ripplePointer() {
-    guard pointer.isVisible else { return }
-    animate(0.32) { t in
-        pointerView.ripple = 1 - pow(1 - t, 2)
-        pointerView.needsDisplay = true
-    }
-    pointerView.ripple = nil
-    pointerView.needsDisplay = true
-}
-
-func hidePointerSoon() {
-    hideTimer?.invalidate()
-    hideTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { _ in
-        animate(0.2) { t in pointer.alphaValue = 1 - t }
-        pointer.orderOut(nil)
-    }
-}
+var pointers: [String: Pointer] = [:]
 
 func point(_ request: Reply) throws -> Reply {
     let app = try findApp(request["app"] as? String ?? "")
-    let window = onScreenWindow(app.processIdentifier)
-    var spot = window.map { center($0.bounds) }
+    let own = try? ownWindow(request)
+    var bounds = own.flatMap(frame) ?? onScreenWindow(app.processIdentifier)?.bounds
+    var spot = bounds.map(center)
     if request["n"] != nil {
         switch try resolve(request).target {
         case .spot(let rect, _, _): spot = center(rect)
         case .element(let el, _):
             // out of view: the middle of the window stands in for it
-            if let f = frame(el), let window, window.bounds.contains(center(f)) { spot = center(f) }
+            bounds = elementAttribute(el, kAXWindowAttribute).flatMap(frame) ?? bounds
+            if let f = frame(el), let bounds { spot = center(bounds.contains(center(f)) ? f : bounds) }
         }
     }
     guard let spot else { return ["shown": false] }
-    showPointer(at: spot, app: app.localizedName ?? "", label: request["label"] as? String ?? "")
-    return ["shown": true, "x": spot.x, "y": spot.y]
+    let who = request["cursor"] as? String ?? ""
+    let pointer = pointers[who] ?? Pointer(who: request["who"] as? String ?? who)
+    pointers[who] = pointer
+    if let name = request["who"] as? String { pointer.rename(name) }
+    let seconds = pointer.show(at: spot, app: request["who"] == nil ? app.localizedName ?? "" : "", label: request["label"] as? String ?? "",
+                               color: color(request["color"] as? String ?? ""), stay: request["stay"] as? Double ?? 1.6)
+    return ["shown": true, "x": spot.x, "y": spot.y, "ms": Int(seconds * 1000)]
 }
 
 func handle(_ request: Reply) throws -> Reply {
@@ -927,7 +1059,7 @@ func handle(_ request: Reply) throws -> Reply {
         return ["apps": apps.map(describe)]
     }
     if op == "open" { return try open(request) }
-    if op == "unpoint" { hidePointerSoon(); return [:] }
+    if op == "unpoint" { pointers[request["cursor"] as? String ?? ""]?.hideSoon(); return [:] }
     guard AXIsProcessTrusted() else {
         let ask = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([ask: true] as CFDictionary)
@@ -935,7 +1067,7 @@ func handle(_ request: Reply) throws -> Reply {
     }
     switch op {
     case "find": return describe(try findApp(request["app"] as? String ?? ""))
-    case "tree": return try tree(findApp(request["app"] as? String ?? ""))
+    case "tree": return try tree(findApp(request["app"] as? String ?? ""), only: ownWindow(request))
     case "ocr": return try recognize(findApp(request["app"] as? String ?? ""))
     case "value":
         guard let n = request["n"] as? Int, case .element(let el, _)? = targets[n]?.target, let i = info(el, children: false) else {
@@ -945,11 +1077,15 @@ func handle(_ request: Reply) throws -> Reply {
     case "point": return try point(request)
     case "click":
         let reply = try click(request)
-        ripplePointer()
+        pointers[request["cursor"] as? String ?? ""]?.ripple()
         return reply
     case "type": return try type(request)
+    case "fill": return try fill(request)
+    case "ready": return ["ready": try ownWindow(request).map(isLoaded) ?? true]
     case "press":
-        try shortcut(findApp(request["app"] as? String ?? ""), request["key"] as? String ?? "", request["modifiers"] as? [String] ?? [])
+        let app = try findApp(request["app"] as? String ?? "")
+        if let own = try ownWindow(request) { try makeMain(own, app.processIdentifier) }
+        try shortcut(app, request["key"] as? String ?? "", request["modifiers"] as? [String] ?? [])
         return [:]
     case "scroll": return try scroll(request)
     case "menu": return try menu(request)

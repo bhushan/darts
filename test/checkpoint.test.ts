@@ -23,6 +23,21 @@ describe('Checkpoints', () => {
     });
   });
 
+  it('keeps the first copy when two tasks change a file at once', async () => {
+    await withTempDir(async (cwd) => {
+      const file = path.join(cwd, 'a.txt');
+      await writeFile(file, 'before', 'utf8');
+      const cp = new Checkpoints();
+      cp.begin();
+      await Promise.all(['one', 'two'].map(async (text) => {
+        await cp.remember(file);
+        await writeFile(file, text, 'utf8');
+      }));
+      await cp.undo();
+      assert.equal(await readFile(file, 'utf8'), 'before');
+    });
+  });
+
   it('deletes a file the turn created', async () => {
     await withTempDir(async (cwd) => {
       const file = path.join(cwd, 'new.txt');

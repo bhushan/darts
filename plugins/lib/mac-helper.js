@@ -42,11 +42,13 @@ async function start() {
   const child = spawn(await build(), { stdio: ['pipe', 'pipe', 'ignore'] });
   /** @type {Map<number, Waiting>} */
   const waiting = new Map();
+  let stopped = false;
   // It must not keep darts running; it stops when its stdin closes with us.
   child.unref();
   /** @type {import('node:net').Socket} */ (child.stdout).unref();
   /** @type {import('node:net').Socket} */ (/** @type {unknown} */ (child.stdin)).unref();
   const stop = () => {
+    stopped = true;
     helper = undefined;
     for (const { reject, timer } of waiting.values()) {
       clearTimeout(timer);
@@ -67,10 +69,13 @@ async function start() {
     else w.resolve(reply);
   });
   let lastId = 0;
+  /** @type {Promise<unknown>} the helper does one thing at a time; the clock runs only for that one */
+  let line = Promise.resolve();
   return {
     /** @param {Record<string, unknown>} request @returns {Promise<any>} */
-    send: (request) =>
-      new Promise((resolve, reject) => {
+    send: (request) => {
+      const reply = line.then(() => new Promise((resolve, reject) => {
+        if (stopped) return reject(new Error('the macOS helper stopped; look again'));
         const id = ++lastId;
         // the timer also keeps darts alive while it waits
         const timer = setTimeout(() => {
@@ -78,7 +83,10 @@ async function start() {
         }, request.op === 'ocr' ? OCR_TIMEOUT_MS : TIMEOUT_MS);
         waiting.set(id, { resolve, reject, timer });
         child.stdin.write(`${JSON.stringify({ ...request, id })}\n`);
-      }),
+      }));
+      line = reply.catch(() => {});
+      return reply;
+    },
   };
 }
 
