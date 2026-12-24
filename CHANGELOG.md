@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+- Asks instead of guessing: one question at a time, with a recommended answer. In a
+  one-off run or a parallel task, where you can't reply, it says what it assumed.
+- When something fails, it tells you and tries another way. If you say no to an
+  action, it asks what you want instead.
+- Writes a failing test before the code, in projects that have tests.
+- Works to the standards of the right expert for each task, and answers in a few
+  short, plain sentences.
+- Told to leave secrets alone, and to commit, push, publish or deploy only when you ask.
+- Says which checks it didn't run and which parts it didn't cover.
+
 ## 0.1.0
 
 ### Security

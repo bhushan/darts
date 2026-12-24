@@ -635,7 +635,7 @@ async function main(): Promise<void> {
       await Promise.race([Promise.all([mcpReady, ignoreReady]), aborted]);
       const client = await getClient();
       // re-read every turn, so edits to AGENTS.md apply at once
-      const systemPrompt = buildSystemPrompt(settings.cwd, await findInstructions(settings.cwd));
+      const systemPrompt = buildSystemPrompt(settings.cwd, await findInstructions(settings.cwd), !prompt);
       const runTasks = createTaskRunner({
         client,
         settings,

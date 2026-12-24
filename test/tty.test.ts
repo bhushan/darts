@@ -438,7 +438,7 @@ describe('cli screen (tmux)', () => {
   it('command hints never erase the last lines of the transcript', { skip: !TMUX }, async () => {
     await onScreen(null, async (keys, waitFor, _inBox, press) => {
       keys('!seq 1 40');
-      await waitFor('40');
+      await waitFor(/^40$/m); // the output, not the 40 in the typed command
       await waitFor('╰');
       press('-l', '/');
       const shown = await waitFor('/session');

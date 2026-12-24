@@ -5,6 +5,7 @@
 import type OpenAI from 'openai';
 import { runAgent } from './loop.js';
 import type { AgentResult } from './loop.js';
+import { NO_ANSWERS } from './prompt.js';
 import type { ToolRegistry } from './registry.js';
 import type { RunContext, Settings, TaskInfo, TaskRunner } from './types.js';
 
@@ -97,7 +98,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
             registry,
             systemPrompt,
             signal,
-            prompt: `${prompt}\n\n[You are the task "${name}", running at the same time as the tasks below. Do only your own, and stay out of the files and windows they use. Close a browser window you opened with press cmd+w, unless the user needs to see it. End with a short report; its first line is one plain sentence with the result.]\n${others.join('\n')}`,
+            prompt: `${prompt}\n\n[You are the task "${name}", running at the same time as the tasks below. Do only your own, and stay out of the files and windows they use. Close a browser window you opened with press cmd+w, unless the user needs to see it. ${NO_ANSWERS} End with a short report; its first line is one plain sentence with the result.]\n${others.join('\n')}`,
             onTool: (tool, args) => onEvent({ kind: 'tool', task, name: tool, args }),
           });
           if (result.usage) onUsage(result.usage);
