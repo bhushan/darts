@@ -1,5 +1,6 @@
-// A drop-in plugin for darts. Anything in plugins/ matching
-// .ts / .mts / .js / .mjs is auto-loaded at startup.
+// An example plugin for darts. Copy it into your project's plugins/ folder:
+// any .ts / .mts / .js / .mjs file directly in there is loaded at startup
+// (subfolders, like this one, are not).
 //
 // Default-export a tool, or an array of tools. name, description, and
 // execute are required; parameters may be omitted (an empty schema is

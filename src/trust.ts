@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isBuiltinDir } from './builtins.js';
 import { loadMcpConfig } from './mcp.js';
 import { PLUGIN_EXTENSIONS } from './registry.js';
 
@@ -29,7 +30,8 @@ export async function findRepoCode(cwd: string): Promise<RepoCode | null> {
   const items: string[] = [];
 
   const dir = path.join(cwd, 'plugins');
-  const names = await readdir(dir).catch(() => [] as string[]);
+  // darts' own tools, already running, when it is started in its own repo
+  const names = (await isBuiltinDir(dir)) ? [] : await readdir(dir).catch(() => [] as string[]);
   for (const name of names.sort()) {
     if (PLUGIN_EXTENSIONS.has(path.extname(name))) items.push(printable(`plugin plugins/${name}`));
     // every file counts, since a plugin can import its neighbours

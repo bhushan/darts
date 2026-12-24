@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { htmlToText, webTools, rememberUrls } from '../src/web.js';
+import { htmlToText, rememberUrls } from '../plugins/lib/web.js';
+import webFetch from '../plugins/web_fetch.js';
+import webSearch from '../plugins/web_search.js';
 import { createRegistry } from '../src/registry.js';
 import { makeCtx } from './test-utils.js';
 
-const registry = createRegistry(webTools);
+const registry = createRegistry([webSearch, webFetch]);
 
 describe('htmlToText', () => {
   it('keeps the text, drops scripts, styles and tags', () => {

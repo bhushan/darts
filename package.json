@@ -1,6 +1,6 @@
 {
   "name": "@rckstrbhushan/darts",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "type": "module",
   "description": "A minimal CLI coding agent built from scratch on any OpenAI-compatible endpoint",
   "license": "LicenseRef-MITNC-1.0",
@@ -22,6 +22,7 @@
   },
   "files": [
     "dist",
+    "plugins",
     "readme.md",
     "DESIGN.md",
     "LICENSE"

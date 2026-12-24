@@ -330,3 +330,20 @@ for (let i = 0; i < 512; i++) writeSync(2, chunk);
     });
   });
 });
+
+describe('several servers', () => {
+  it('connect at the same time, and list their tools in config order', async () => {
+    await withTempDir(async (cwd) => {
+      const slow = (ms: number, name: string) => `await new Promise((r) => setTimeout(r, ${ms}));\n${serverScript([{ name }])}`;
+      await writeFile(path.join(cwd, 'a.mjs'), slow(600, 'one'));
+      await writeFile(path.join(cwd, 'b.mjs'), slow(0, 'two'));
+      const entry = (file: string) => ({ command: process.execPath, args: [path.join(cwd, file)] });
+      await writeFile(path.join(cwd, '.mcp.json'), JSON.stringify({ a: entry('a.mjs'), b: entry('b.mjs') }));
+      const log: string[] = [];
+      const res = await loadMcpTools(cwd, { log: (l) => log.push(l) });
+      await res.close();
+      assert.deepEqual(res.tools.map((t) => t.name), ['a__one', 'b__two']);
+      assert.ok(log.indexOf('mcp b: 1 tool(s)') < log.indexOf('mcp a: 1 tool(s)'), log.join('\n'));
+    });
+  });
+});

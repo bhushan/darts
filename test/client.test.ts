@@ -5,8 +5,8 @@ import { createClient } from '../src/client.js';
 import { makeSettings } from './test-utils.js';
 
 describe('createClient', () => {
-  it('builds an OpenAI client pointed at the configured endpoint', () => {
-    const client = createClient(
+  it('builds an OpenAI client pointed at the configured endpoint', async () => {
+    const client = await createClient(
       makeSettings(process.cwd(), { baseUrl: 'http://gateway.test/v1', apiKey: 'sk-gateway' }),
     );
     assert.ok(client instanceof OpenAI);
@@ -14,8 +14,8 @@ describe('createClient', () => {
     assert.equal(client.apiKey, 'sk-gateway');
   });
 
-  it('exposes the chat completions surface the loop uses', () => {
-    const client = createClient(makeSettings(process.cwd()));
+  it('exposes the chat completions surface the loop uses', async () => {
+    const client = await createClient(makeSettings(process.cwd()));
     assert.ok(client.chat?.completions?.create);
   });
 });

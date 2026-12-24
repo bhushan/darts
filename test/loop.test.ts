@@ -6,9 +6,11 @@ import path from 'node:path';
 import type OpenAI from 'openai';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import { runAgent } from '../src/loop.js';
-import { builtinTools } from '../src/tools.js';
+import { loadBuiltins } from '../src/builtins.js';
 import { createRegistry } from '../src/registry.js';
 import { makeCtx, makeSettings } from './test-utils.js';
+
+const builtinTools = await loadBuiltins();
 
 interface ScriptedCall {
   id: string;
@@ -290,7 +292,7 @@ describe('streaming', () => {
       'go',
       {},
       async ({ result }) => {
-        assert.deepEqual(result.usage, { promptTokens: 20, completionTokens: 10 });
+        assert.deepEqual(result.usage, { promptTokens: 20, completionTokens: 10, cachedTokens: 0 });
       },
     );
   });
@@ -413,17 +415,18 @@ describe('context compaction', () => {
       'next question',
       { history: longHistory() },
       async ({ result, requests }) => {
-        // first call: the summarizer (plain, no tools, no streaming)
+        // first call: the summarizer, on top of the prefix the provider
+        // already cached: same system prompt, tools and older messages
         assert.equal(requests[0].stream, undefined);
-        assert.equal(requests[0].tools, undefined);
-        assert.deepEqual(requests[0].messages.map((m) => m.role), ['system', 'user']);
-        assert.match(String(requests[0].messages[0].content), /summarize/i);
-        assert.match(String(requests[0].messages[1].content), /question 0:/);
+        assert.deepEqual(requests[0].tools, requests[1].tools);
+        assert.match(String(requests[0].messages[0].content), /coding agent/);
+        assert.match(String(requests[0].messages[1].content), /^question 0:/);
+        assert.match(String(requests[0].messages.at(-1)?.content), /summarize/i);
 
         // history becomes [summary, recent turns, new user turn, final answer]
         const { history } = result;
         assert.equal(history[0].role, 'system');
-        assert.equal(history[0].content, 'Summary of earlier conversation:\nSummary text.');
+        assert.match(String(history[0].content), /^Summary of earlier conversation:\nSummary text\./);
         assert.equal(history[1].role, 'user');
         assert.match(String(history.at(-3)?.content), /^answer 15:/);
         assert.equal(history.at(-2)?.content, 'next question');

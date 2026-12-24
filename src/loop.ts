@@ -3,7 +3,8 @@ import type { ChatCompletionMessageParam } from 'openai/resources/chat/completio
 import type { RunContext, Settings, ToolResult } from './types.js';
 import type { ToolRegistry } from './registry.js';
 import { BASE_PROMPT } from './prompt.js';
-import { compact, estimateTokens, isContextOverflow, openConversation, toHistory, toRequest } from './compact.js';
+import { cacheHints } from './cache.js';
+import { ContextMeter, compact, dedupe, isContextOverflow, messageTokens, openConversation, toHistory, toRequest } from './compact.js';
 import type { Conversation } from './compact.js';
 
 interface AccToolCall {
@@ -38,7 +39,8 @@ export interface AgentResult {
   stopped?: boolean;
   /** a model call failed; history holds the work done before it */
   error?: string;
-  usage?: { promptTokens: number; completionTokens: number };
+  /** cachedTokens: the part of promptTokens the provider served from its cache */
+  usage?: { promptTokens: number; completionTokens: number; cachedTokens: number };
 }
 
 // null when the arguments aren't a JSON object, e.g. cut off mid-string.
@@ -74,13 +76,24 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
   const toolCtx: RunContext = { ...ctx, signal };
   let convo = openConversation(history, prompt);
 
+  const toolSchemas = registry.list().map((t) => ({
+    type: 'function' as const,
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+  }));
+  const hints = cacheHints(settings);
+  const meter = new ContextMeter(systemPrompt, toolSchemas);
+
   let canCompact = true;
-  // False when nothing could be summarized; the run goes on with what it has.
-  const tryCompact = async (budget: number): Promise<boolean> => {
+  // False when nothing could be shrunk; the run goes on with what it has.
+  const tryCompact = async (budget: number, overflowed = false): Promise<boolean> => {
     if (!canCompact) return false;
     try {
-      const next = await compact(client, settings.model, convo, budget, { signal, onStart: onCompact });
-      if (next) convo = next;
+      const request = { system: systemPrompt, tools: toolSchemas };
+      const next = await compact(client, settings, convo, request, budget, { signal, onStart: onCompact, overflowed });
+      if (next) {
+        convo = next;
+        meter.reset();
+      }
       return next !== null;
     } catch (err) {
       if (signal?.aborted) return false;
@@ -90,19 +103,18 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
     }
   };
 
-  const toolSchemas = registry.list().map((t) => ({
-    type: 'function' as const,
-    function: { name: t.name, description: t.description, parameters: t.parameters },
-  }));
-
-  let usageTotal = { promptTokens: 0, completionTokens: 0 };
+  const usageTotal = { promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
   let usageSeen = false;
 
   let overflowed = false;
 
   for (let turn = 0; turn < settings.maxTurns; turn++) {
-    if (estimateTokens(toRequest(convo, systemPrompt)) >= settings.compactAt) {
-      await tryCompact(settings.compactAt / 2);
+    const size = meter.measure(convo.messages, convo.summary);
+    if (size >= settings.compactAt) {
+      // compact() works in estimated tokens: shrink its budget when the
+      // server counts more than the estimate (dense or non-Latin text).
+      const ratio = Math.min(1, meter.estimate(convo.messages, convo.summary) / size);
+      await tryCompact((settings.compactAt / 2) * ratio);
     }
     if (signal?.aborted) {
       return { answer: '', history: interrupted(convo), cancelled: true };
@@ -110,7 +122,25 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
 
     let content = '';
     const toolCalls: AccToolCall[] = [];
-    let callUsage = { promptTokens: 0, completionTokens: 0 };
+    const callUsage = { promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
+
+    // A run of read-only calls that never ask the user starts all at once,
+    // each as soon as its arguments are complete, even while the rest of the
+    // reply is still streaming. A call that may write or ask splits the run,
+    // so it still sees (and is seen by) the calls around it in the order the
+    // model gave them. Results are reported and answered in that order.
+    let parsedArgs: (Record<string, unknown> | null)[] = []; // set once the reply is complete
+    const early = new Map<number, { args: string; result: Promise<ToolResult> }>();
+    const startRun = (from: number, end: number): void => {
+      for (let j = from; j < end; j++) {
+        if (early.has(j)) continue;
+        const { name, arguments: raw } = toolCalls[j].function;
+        const args = j in parsedArgs ? parsedArgs[j] : parseArgs(raw);
+        const tool = registry.get(name);
+        if (!args || !tool?.concurrent || !tool.autoApprove) return;
+        early.set(j, { args: raw, result: registry.run(name, args, toolCtx) });
+      }
+    };
 
     try {
       const stream = await client.chat.completions.create(
@@ -118,6 +148,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
           model: settings.model,
           messages: toRequest(convo, systemPrompt),
           tools: toolSchemas,
+          ...hints,
           stream: true,
           stream_options: { include_usage: true },
         },
@@ -128,6 +159,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
           usageSeen = true;
           callUsage.promptTokens += chunk.usage.prompt_tokens ?? 0;
           callUsage.completionTokens += chunk.usage.completion_tokens ?? 0;
+          callUsage.cachedTokens += chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
         }
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) continue;
@@ -137,6 +169,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
         }
         for (const tc of delta.tool_calls ?? []) {
           const idx = typeof tc.index === 'number' ? tc.index : toolCalls.length;
+          const isNew = idx >= toolCalls.length;
           while (toolCalls.length <= idx) {
             toolCalls.push({ id: '', type: 'function', function: { name: '', arguments: '' } });
           }
@@ -144,6 +177,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
           if (tc.id) acc.id = tc.id;
           if (tc.function?.name) acc.function.name += tc.function.name;
           if (tc.function?.arguments) acc.function.arguments += tc.function.arguments;
+          if (isNew && !signal?.aborted) startRun(0, idx); // the calls before it are complete
         }
       }
       // An aborted stream can end without throwing; its partial answer must
@@ -158,7 +192,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
       // The model's real limit is below compactAt: shrink once and try again.
       if (!overflowed && !content && isContextOverflow(err)) {
         overflowed = true;
-        if (await tryCompact(estimateTokens(convo.messages) / 4)) {
+        if (await tryCompact(messageTokens(convo.messages) / 4, true)) {
           turn--;
           continue;
         }
@@ -171,9 +205,14 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
       };
     }
 
+    // A server that interleaves calls may add to one after it was started.
+    for (const [i, { args }] of early) {
+      if (toolCalls[i].function.arguments !== args) early.delete(i);
+    }
+
     // Replayed arguments must be valid JSON: strict servers parse them again
     // and would reject every later request in the session.
-    const parsedArgs = toolCalls.map((call) => parseArgs(call.function.arguments));
+    parsedArgs = toolCalls.map((call) => parseArgs(call.function.arguments));
     toolCalls.forEach((call, i) => {
       if (!parsedArgs[i] || !call.function.arguments.trim()) call.function.arguments = '{}';
     });
@@ -186,25 +225,12 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
     convo.messages.push(msg);
     usageTotal.promptTokens += callUsage.promptTokens;
     usageTotal.completionTokens += callUsage.completionTokens;
+    usageTotal.cachedTokens += callUsage.cachedTokens;
+    meter.report(callUsage.promptTokens + callUsage.completionTokens, convo.messages);
 
     if (toolCalls.length === 0) {
       return { answer: content, history: toHistory(convo), usage: usageSeen ? usageTotal : undefined };
     }
-
-    // A run of read-only calls that never ask the user starts all at once;
-    // a call that may write or ask splits the run, so it still sees (and
-    // is seen by) the calls around it in the order the model gave them.
-    // Results are reported and answered in that order either way.
-    const runsAlongside = (i: number): boolean => {
-      const tool = registry.get(toolCalls[i].function.name);
-      return Boolean(parsedArgs[i] && tool?.concurrent && tool.autoApprove);
-    };
-    const early = new Map<number, Promise<ToolResult>>();
-    const startBatch = (from: number): void => {
-      for (let j = from; j < toolCalls.length && runsAlongside(j); j++) {
-        if (!early.has(j)) early.set(j, registry.run(toolCalls[j].function.name, parsedArgs[j]!, toolCtx));
-      }
-    };
 
     for (const [i, call] of toolCalls.entries()) {
       // Every call needs an answer, or the next request is invalid.
@@ -214,17 +240,18 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
       }
       const { name } = call.function;
       const args = parsedArgs[i];
-      if (runsAlongside(i)) startBatch(i);
+      startRun(i, toolCalls.length);
       onTool?.(name, args ?? {});
-      const result = early.has(i)
-        ? await early.get(i)!
+      const started = early.get(i);
+      const result = started
+        ? await started.result
         : args
           ? await registry.run(name, args, toolCtx)
           : {
               content: `error: arguments for ${name} are not a valid JSON object; they may have been cut off. Send the call again, in smaller pieces if it is large.`,
             };
       onToolDone?.(name, result);
-      convo.messages.push({ role: 'tool', tool_call_id: call.id, content: result.content });
+      convo.messages.push({ role: 'tool', tool_call_id: call.id, content: dedupe(convo.messages, result.content) });
     }
   }
 
