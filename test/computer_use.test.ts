@@ -495,6 +495,14 @@ describe('computer_use', () => {
       assert.match(await m.recall(notes), /File: New Note, Close/);
     });
 
+    it('includes the shortcuts its menus show, as the model sees them', async () => {
+      const m = await memory();
+      const t = setup({ memory: m, yolo: true, on: (r) => (r.op === 'menu' ? { ...notes, items: [{ name: 'Save', keys: 'cmd+s' }, { name: 'Close', keys: 'cmd+w', disabled: true }, { name: 'Print' }] } : undefined) });
+      const { content } = await t.run({ action: 'menu', app: 'Notes', path: 'File' });
+      assert.match(content, /^Save \(cmd\+s\)\nClose \(cmd\+w, disabled\)\nPrint/);
+      assert.match(await m.recall(notes), /File: Save \(cmd\+s\), Close \(cmd\+w\), Print/);
+    });
+
     it('is asked for when something worked only after failing twice', async () => {
       let fail = true;
       const t = setup({ memory: await memory(), yolo: true, on: (r) => { if (r.op === 'press' && fail) throw new Error('nope'); return undefined; } });
