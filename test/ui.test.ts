@@ -136,6 +136,8 @@ describe('toolBrief / toolLine', () => {
     assert.equal(toolBrief('web_search', { query: 'node readline' }), 'node readline');
     assert.equal(toolBrief('web_fetch', { url: 'https://example.com/a' }), 'https://example.com/a');
     assert.equal(toolBrief('glob', { pattern: '**/*.ts' }), '**/*.ts');
+    assert.equal(toolBrief('computer_use', { action: 'look', app: 'Notes', find: 'due' }), 'look Notes due');
+    assert.equal(toolBrief('computer_use', { action: 'click', element: 12 }), 'click [12]');
   });
 
   it('falls back to clipped JSON for unknown tools', () => {
