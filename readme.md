@@ -110,7 +110,7 @@ Ask for something in any app, e.g. "find the invoice from March in Mail" or "fil
 in the form open in Chrome". darts reads the app as text through the macOS
 Accessibility API and presses its buttons directly. It works with any model, uses
 your own signed-in windows, and leaves your mouse alone: the agent has its own
-orange pointer, which shows where it is about to act and what it will do.
+royal blue pointer, which shows where it is about to act and what it will do.
 
 - Allow your terminal app under System Settings > Privacy & Security >
   Accessibility. Reading an app that draws its own interface (`ocr`) also needs
