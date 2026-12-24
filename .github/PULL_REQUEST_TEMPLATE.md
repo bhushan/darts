@@ -1,11 +1,9 @@
-# Issues
+**What and why**
 
-Thanks for filing! A few notes:
+<!-- one idea per pull request; link the issue if there is one -->
 
-- **Bugs**: paste the command you ran and the terminal output — it saves a
-  round trip. Include your model and endpoint; some quirks are model-specific.
-- **Ideas**: describe the problem you're solving, not just the feature. darts
-  aims to stay small, so "fewer moving parts" is a valid argument for *not*
-  building something.
-- **Questions**: GitHub Issues are fine; DESIGN.md answers a lot about "why
-  is it like this".
+**How you checked it**
+
+- [ ] `npm test`
+- [ ] `npx tsc --noEmit`
+- [ ] `readme.md` and `DESIGN.md` updated, if behaviour changed

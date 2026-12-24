@@ -1,3 +1,4 @@
+---
 name: Feature request
 about: An idea for darts
 title: ""

@@ -1,47 +1,79 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="darts logo" width="120" height="120">
+  <img src="assets/logo.svg" alt="" width="96" height="96">
 </p>
 
 <h1 align="center">darts</h1>
 
 <p align="center">
-  A minimal CLI coding agent built from scratch on any OpenAI-compatible endpoint.
+  <b>A small coding agent for your terminal that can also use your Mac.</b><br>
+  Any OpenAI-compatible model. Up to 20 agents at once. One runtime dependency.
 </p>
 
 <p align="center">
-  <a href="#usage"><img src="https://img.shields.io/badge/usage-REPL%20%2F%20single--shot-4169E1?style=flat-square" alt="usage"></a>
-  <img src="https://img.shields.io/badge/node-%E2%89%A520-3C873A?style=flat-square&logo=node.js&logoColor=white" alt="node >= 20">
-  <img src="https://img.shields.io/badge/runtime%20deps-1%20(openai)-8A2BE2?style=flat-square" alt="one runtime dependency">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-E0533D?style=flat-square" alt="license MITNC-1.0"></a>
-  <a href="DESIGN.md"><img src="https://img.shields.io/badge/design-DESIGN.md-6B7280?style=flat-square" alt="design doc"></a>
+  <a href="https://github.com/bhushan/darts/actions/workflows/ci.yml"><img src="https://github.com/bhushan/darts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.npmjs.com/package/@rckstrbhushan/darts"><img src="https://img.shields.io/npm/v/@rckstrbhushan/darts?color=4169E1" alt="npm version"></a>
+  <img src="https://img.shields.io/badge/node-%E2%89%A520-4169E1" alt="Node 20 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-4169E1" alt="License MITNC-1.0"></a>
 </p>
 
----
+<p align="center">
+  <a href="https://bhushan.github.io/darts/">Website</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="DESIGN.md">Design</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-**darts** is a coding agent you run from the terminal. Point it at any
-OpenAI-compatible endpoint (OpenAI, Ollama, vLLM, OpenRouter, LM Studio, …)
-and it reads your repo, edits files, runs your tests, searches the web, and
-even drives macOS apps for you — with up to 20 agents working side by side.
+![Named pointers in different colours fill in a form, start music and run tests at the same time](assets/hero.svg)
 
-No frameworks. No plugin marketplace. One runtime dependency (`openai`).
-Every tool is a single readable file in [`plugins/`](plugins).
+darts reads your repo, edits files, runs your tests and searches the web. On
+macOS it also reads and operates your apps, in the background, while you keep
+your own mouse.
+
+- **Your model.** OpenAI, OpenRouter, Ollama, LM Studio, vLLM or anything else
+  that speaks the same API.
+- **Many hands.** Ask for several things at once and each gets its own agent,
+  name and colour.
+- **Any Mac app.** It works from the text of the window, not screenshots, so the
+  model doesn't need to see images.
+- **It asks first.** Before it writes, runs a command or clicks. `/undo` puts
+  edited files back.
+- **Small enough to read.** Every tool is one file in [`plugins/`](plugins).
 
 ## Quick start
 
+You need Node 20 or later.
+
 ```bash
 npm install -g @rckstrbhushan/darts
-
 export OPENAI_API_KEY=sk-...
 
 cd your-project
-darts "fix the failing tests"     # single-shot
-darts                             # or start the REPL
+darts "fix the failing tests"     # one task
+darts                             # or a conversation
 ```
 
-Works with any endpoint — set `OPENAI_BASE_URL` and go:
+With a model on your own machine:
 
 ```bash
-OPENAI_BASE_URL=http://localhost:11434/v1 AGENT_MODEL=llama3 darts "explain this codebase"
+export OPENAI_BASE_URL=http://localhost:11434/v1   # Ollama
+export OPENAI_API_KEY=local                        # any value will do
+darts --model <a model that can call tools>
+```
+
+For the newest version, which can be ahead of npm:
+
+```bash
+git clone https://github.com/bhushan/darts && cd darts
+npm install && npm run build && npm link
+```
+
+### Things to ask
+
+```text
+fix the failing tests and explain what was wrong
+play some music in Spotify, and run the tests
+compare the price of this keyboard on these five shops
+fill in the form open in Chrome with my details from about-me.md
 ```
 
 ## Contents
@@ -62,17 +94,7 @@ OPENAI_BASE_URL=http://localhost:11434/v1 AGENT_MODEL=llama3 darts "explain this
 
 ## Setup
 
-```bash
-npm install -g @rckstrbhushan/darts    # or npm install in a clone
-```
-
-Set your API key:
-
-```bash
-export OPENAI_API_KEY=sk-...
-```
-
-Optional environment variables (CLI flags override):
+Environment variables (flags win over them):
 
 | Var                | Default                                             |
 |--------------------|-----------------------------------------------------|
@@ -82,7 +104,7 @@ Optional environment variables (CLI flags override):
 | `AGENT_COMPACT_AT` | `64000` (set it below your model's context window)   |
 | `AGENT_MAX_TURNS`  | `25` (raise it for long tasks, e.g. `500`)           |
 
-Values in a `.env` file are picked up too — see [`.env.example`](.env.example).
+Values in a `.env` file are picked up too, see [`.env.example`](.env.example).
 
 ## Usage
 
@@ -96,12 +118,12 @@ darts --yolo --model llama3 "..."       # flags
 
 ### Flags
 
-- `--model <name>` — override the model
-- `--yolo` — skip all tool confirmations
-- `--max-turns <n>` — cap agent loop iterations (default 25, or `AGENT_MAX_TURNS`)
-- `--compact-at <n>` — summarize older messages past this many tokens
-- `--trust` — run this folder's plugins and MCP servers without asking
-- `--fresh` — start a new session, ignoring the saved one
+- `--model <name>`: override the model
+- `--yolo`: skip all tool confirmations
+- `--max-turns <n>`: cap agent loop iterations (default 25, or `AGENT_MAX_TURNS`)
+- `--compact-at <n>`: summarize older messages past this many tokens
+- `--trust`: run this folder's plugins and MCP servers without asking
+- `--fresh`: start a new session, ignoring the saved one
 
 ### Project instructions
 
@@ -137,13 +159,13 @@ bearer header instead.
 
 ### REPL commands
 
-- `/clear` — reset conversation history and clear the screen
-- `/session` — list sessions; `/session <name>` loads or starts one
-- `/undo` — put back the files the agent's last turn changed (`write_file` and
+- `/clear`: reset conversation history and clear the screen
+- `/session`: list sessions; `/session <name>` loads or starts one
+- `/undo`: put back the files the agent's last turn changed (`write_file` and
   `edit_file` only; what `bash` did is not undone). Repeat to go further back,
   up to 20 turns. The model is told its edits are gone.
-- `/yolo` — toggle confirmation mode
-- `/exit` — quit (bare `exit`/`quit` also work)
+- `/yolo`: toggle confirmation mode
+- `/exit`: quit (bare `exit`/`quit` also work)
 
 Typing `/` as the first character pops up autocomplete hints for these
 commands above the input box; they narrow as you type (`/c` → `/clear`).
@@ -173,10 +195,10 @@ Ask for independent things together, e.g. "play some music in Spotify, and run
 the tests and fix what fails", or for the same thing many times, e.g. "compare
 this price on eight shops". darts starts an agent for each part (up to 20) and
 runs them side by side. In Chrome and other Chromium browsers each agent opens a
-window of its own, so they don't wait for each other. Each has a name and a colour of its own, on its lines in the
-terminal and on its pointer on screen; royal blue stays the main agent's. A
-question says which task asks. Esc stops them all. Each agent uses its own
-tokens.
+window of its own, so they don't wait for each other. Each has a name and a
+colour, on its lines in the terminal and on its pointer on screen; royal blue
+stays the main agent's. A question says which task asks. Esc stops them all. Each
+agent uses its own tokens.
 
 ### Computer use (macOS)
 
@@ -195,28 +217,30 @@ royal blue pointer, which shows where it is about to act and what it will do.
   What it reads goes to your model.
 - A form is filled all at once, with a pointer on each field (up to 20), and is
   submitted only after every field has been checked.
-- It remembers how each app works: steps that worked and what the menus offer, one
-  file per app in `~/.darts/apps/`. The next run starts with them. It asks before
+- It remembers how each app works: steps that worked, and its menus with their
+  shortcuts, one file per app in `~/.darts/apps/`. The next run starts with them. It asks before
   saving a note; read, edit or delete the files as you like.
 - It never types into password fields and stays out of password managers.
 
 ## Adding your own tools
 
-Each built-in tool is one file in [`plugins/`](plugins) — plain JS with JSDoc
-types, no build step. Copy [`plugins/examples/now.js`](plugins/examples/now.js)
-into a `plugins/` folder in your project and darts picks it up:
+A tool is one JavaScript file, with no build step. Put this in
+`plugins/now.js` in your project and darts offers it to the model:
 
 ```js
-/**
- * @param {{ task: string }} args
- */
-export default async function now({ task }, { say }) {
-  say(`It is ${new Date().toLocaleTimeString()}`);
-  return `The time is ${new Date().toISOString()}`;
-}
+export default {
+  name: 'now',
+  description: 'Return the current date and time in UTC (ISO 8601).',
+  parameters: { type: 'object', properties: {} },
+  autoApprove: true, // don't ask before running it
+  async execute() {
+    return { content: new Date().toISOString() };
+  },
+};
 ```
 
-Shared helpers live in `plugins/lib/`. Plugins may import only types from `src/`.
+[`plugins/examples/now.js`](plugins/examples/now.js) explains every field, and the
+built-in tools are longer examples.
 
 ## Developing darts
 
@@ -231,31 +255,21 @@ npm run test:watch     # watch mode
 npm run build          # tsc → dist/ (the global `darts` runs dist/cli.js)
 ```
 
-House rules ([AGENTS.md](AGENTS.md)):
-
-- **Build after every source change** — the global `darts` command runs
-  `dist/cli.js`, not the source.
-- **Every tool is a file in `plugins/`** — `npx tsc --noEmit` checks them.
-- **Requests stay cache-friendly** — never change earlier messages, the tool
-  list or its order mid-session, except in `compact()`.
-- **Tests-first where possible** — one `test/*.test.ts` per module.
-- **`src/` stays framework-free** — the only runtime dependency is `openai`.
+The rules for changes are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Design
 
-[DESIGN.md](DESIGN.md) has the full design and the reasoning behind the
-decisions — the agent loop, compaction, sessions, trust prompts, and why
-darts looks the way it does.
+[DESIGN.md](DESIGN.md) covers how it all works and why: the agent loop, context and
+caching, sessions, trust, and computer use.
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome — see
-[CONTRIBUTING.md](CONTRIBUTING.md) for how to get set up, and the
-[Code of Conduct](CODE_OF_CONDUCT.md) for how we treat each other.
+Bug reports, ideas and pull requests are welcome. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Report security problems [privately](SECURITY.md).
 
 ## License
 
-MIT + NO CLAUDE (MITNC-1.0) — MIT-style terms for everyone, except
-Anthropic, PBC and its systems. Source-available, not OSI open source
-(the Open Source Definition forbids restrictions targeting specific
-parties). See [LICENSE](LICENSE).
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE): MIT-style terms for everyone except
+Anthropic, PBC and its systems. That makes it source-available rather than open
+source as the OSI defines it.

@@ -2,24 +2,29 @@
   "name": "@rckstrbhushan/darts",
   "version": "0.0.4",
   "type": "module",
-  "description": "A minimal CLI coding agent built from scratch on any OpenAI-compatible endpoint",
+  "description": "A small coding agent for your terminal that can also operate your Mac. Any OpenAI-compatible model, up to 20 agents at once.",
   "license": "LicenseRef-MITNC-1.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bhushan/darts.git"
   },
-  "homepage": "https://github.com/bhushan/darts#readme",
+  "homepage": "https://bhushan.github.io/darts/",
   "bugs": {
     "url": "https://github.com/bhushan/darts/issues"
   },
   "keywords": [
     "cli",
     "agent",
+    "ai-agent",
     "coding-agent",
     "llm",
     "openai",
+    "ollama",
     "mcp",
-    "repl"
+    "terminal",
+    "computer-use",
+    "macos",
+    "automation"
   ],
   "engines": {
     "node": ">=20"
