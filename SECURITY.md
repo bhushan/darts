@@ -12,9 +12,14 @@ the latest version gets fixes.
 
 - Writing files, running commands and acting in apps ask first, unless you turn
   that off with `--yolo`.
-- A folder's plugins and MCP servers run only after you trust the folder.
-- `computer_use` never types into password fields and stays out of password
-  managers.
+- A folder's plugins and MCP servers run, and the address and key in its `.env`
+  are used, only after you trust the folder.
+- `computer_use` does not type into fields macOS marks as password fields. It
+  stays out of the password managers it knows, as apps and as browser pages. That
+  is a list, so keep others closed while it works.
+- `computer_use` reads the terminals it knows and the app darts runs in, but does
+  not act in them. That is a list too: a terminal it doesn't know, or one reached
+  through screen sharing, is not covered. Read what you approve.
 - Text from files, web pages and app windows is marked as untrusted for the
   model. A model can still be fooled by it, so read what darts asks before you
   say yes.

@@ -70,6 +70,7 @@ let screens = 0;
 function startToolMock(
   call: { name: string; arguments: string } | null = { name: 'read_file', arguments: '{"path":"hello.txt"}' },
   delay = 0, // ms before each answer ends, to keep a turn running
+  think = 0, // ms before each answer starts
 ): Promise<{ url: string; close: () => void; requests: string[] }> {
   const requests: string[] = []; // raw request bodies, newest last
   const sse = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
@@ -89,8 +90,10 @@ function startToolMock(
       if (call === null) {
         const pieces = LONG_ANSWER.match(/.{1,4}/gs) ?? [];
         const body = pieces.map((t) => ch({ role: 'assistant', content: t })).join('');
-        res.write(body);
-        setTimeout(() => res.end(ch({}, 'stop') + 'data: [DONE]\n\n'), delay);
+        setTimeout(() => {
+          res.write(body);
+          setTimeout(() => res.end(ch({}, 'stop') + 'data: [DONE]\n\n'), delay);
+        }, think);
         return;
       }
       let out =
@@ -127,11 +130,11 @@ describe('cli screen (tmux)', () => {
       tmux: (...args: string[]) => string,
     ) => Promise<void>,
     columns = 100,
-    opts: { delay?: number; runs?: number } = {},
+    opts: { delay?: number; think?: number; runs?: number } = {},
   ): Promise<void> {
     await withTempDir(async (cwd) => {
       await writeFile(path.join(cwd, 'hello.txt'), 'hello world\n');
-      const mock = await startToolMock(call, opts.delay);
+      const mock = await startToolMock(call, opts.delay, opts.think);
       // a server of its own: the last one may still be shutting down
       const sock = `darts-test-${process.pid}-${++screens}`;
       const tmux = (...args: string[]) => execFileSync(TMUX!, ['-L', sock, ...args], { encoding: 'utf8' });
@@ -185,6 +188,16 @@ describe('cli screen (tmux)', () => {
     }, 100, { delay: 4000 });
   });
 
+  it('/yolo typed while darts is thinking keeps its message', { skip: !TMUX }, async () => {
+    await onScreen(null, async (keys, waitFor) => {
+      keys('hi');
+      await waitFor(/thinking/i);
+      keys('/yolo');
+      await waitFor('yolo on:');
+      assert.match(await waitFor('ready to assist'), /yolo on:/);
+    }, 100, { think: 2500 });
+  });
+
   it('draws a finished tool line once, with ✅', { skip: !TMUX }, async () => {
     await onScreen(undefined, async (keys, waitFor) => {
       keys('read it');
@@ -201,6 +214,7 @@ describe('cli screen (tmux)', () => {
     await onScreen(EDIT, async (keys, waitFor, _inBox, press) => {
       keys('change it');
       await waitFor(/❯ No/);
+      await pause(500); // a new question ignores keys at first
       press('y');
       const screen = await waitFor('Done.');
       const lines = screen.split('\n').map((l) => l.trimEnd());
@@ -210,10 +224,24 @@ describe('cli screen (tmux)', () => {
     });
   });
 
+  it('ignores a key pressed as the question appears', { skip: !TMUX }, async () => {
+    await onScreen(EDIT, async (keys, waitFor, _inBox, press) => {
+      keys('change it');
+      for (let i = 0; i < 3; i++) press('y'); // typed before anything was asked
+      await waitFor(/❯ No/);
+      press('y');
+      await pause(500);
+      assert.doesNotMatch(await waitFor('╰'), /Run\? Yes$/m);
+      press('n');
+      assert.match(await waitFor('Done.'), /^Run\? No$/m);
+    });
+  });
+
   it('a declined tool line gets ❌ instead of ✅', { skip: !TMUX }, async () => {
     await onScreen(EDIT, async (keys, waitFor, _inBox, press) => {
       keys('change it');
       await waitFor(/❯ No/);
+      await pause(500); // a new question ignores keys at first
       press('n');
       const screen = await waitFor('Done.');
       const toolLines = screen.split('\n').filter((l) => / edit_file /.test(l));
@@ -228,10 +256,12 @@ describe('cli screen (tmux)', () => {
     await onScreen(TASKS, async (keys, waitFor, inBox, press) => {
       keys('do both');
       const first = await waitFor(/❯ No/);
+      await pause(500); // a new question ignores keys at first
       assert.equal(first.match(/❯ No/g)?.length, 1, first);
       assert.match(first, /^(one|two) · write_file: /m, first);
       press('y');
       const second = await waitFor(/Run\? Yes[\s\S]*❯ No/);
+      await pause(500); // a new question ignores keys at first
       press('n');
       const screen = await waitFor(/^Done\.$/m);
       assert.match(second + screen, /one · write_file/);
@@ -251,6 +281,7 @@ describe('cli screen (tmux)', () => {
     await onScreen(EDIT, async (keys, waitFor, _inBox, press) => {
       keys('change it');
       let screen = await waitFor(/Run\? +Yes +❯ No/);
+      await pause(500); // a new question ignores keys at first
       press('Left');
       screen = await waitFor(/Run\? ❯ Yes +No/);
       press('Right');
@@ -265,6 +296,7 @@ describe('cli screen (tmux)', () => {
     await onScreen(EDIT, async (keys, waitFor, inBox, press) => {
       keys('change it');
       await waitFor(/❯ No/);
+      await pause(500); // a new question ignores keys at first
       press('-l', 'also');
       await pause();
       let screen = await waitFor('╰');
@@ -285,6 +317,7 @@ describe('cli screen (tmux)', () => {
       await waitFor('╰');
       keys('change it');
       await waitFor(/❯ No/);
+      await pause(500); // a new question ignores keys at first
       press('y');
       const screen = await waitFor('Done.');
       const toolLines = screen.split('\n').filter((l) => / edit_file /.test(l));

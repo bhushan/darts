@@ -57,6 +57,8 @@ export interface McpServerConfig {
 export type McpConfig = Record<string, McpServerConfig>;
 
 export interface McpOptions {
+  /** values for ${NAME} in headers and tokens, before the environment's */
+  vars?: Record<string, string>;
   /** timeout for the handshake and tools/list, in ms (default 10s) */
   connectMs?: number;
   /** timeout for tools/call, in ms (default 120s, like the bash tool) */
@@ -633,9 +635,12 @@ function isSafeUrl(raw: string): boolean {
   );
 }
 
+/** From a trusted project's .env. Kept out of process.env, which child processes inherit. */
+let projectVars: Record<string, string> = {};
+
 /** Expand ${VAR} references in a header value (or token) from the env. */
 function expandEnv(value: string): string {
-  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, name: string) => process.env[name] ?? '');
+  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, name: string) => projectVars[name] ?? process.env[name] ?? '');
 }
 
 function expandHeaders(cfg: McpServerConfig): Record<string, string> {
@@ -923,6 +928,7 @@ async function browserLogin(
  * introduce itself is skipped with a logged warning — the agent still runs.
  */
 export async function loadMcpTools(cwd: string, opts: McpOptions = {}): Promise<McpLoadResult> {
+  projectVars = opts.vars ?? {};
   const connectMs = opts.connectMs ?? DEFAULT_CONNECT_MS;
   const callMs = opts.callMs ?? DEFAULT_CALL_MS;
   const log = opts.log ?? ((line: string) => console.error(`[darts] ${line}`));

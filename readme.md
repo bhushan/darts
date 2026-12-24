@@ -104,7 +104,9 @@ Environment variables (flags win over them):
 | `AGENT_COMPACT_AT` | `64000` (set it below your model's context window)   |
 | `AGENT_MAX_TURNS`  | `25` (raise it for long tasks, e.g. `500`)           |
 
-Values in a `.env` file are picked up too, see [`.env.example`](.env.example).
+These can also go in `~/.darts/.env`, or in a project's `.env` (see
+[`.env.example`](.env.example)). From a project, darts asks once before it uses
+the address or a key, because a stranger's project could point them elsewhere.
 
 ## Usage
 
@@ -213,14 +215,16 @@ royal blue pointer, which shows where it is about to act and what it will do.
   Screen & System Audio Recording.
 - The first use builds a small helper into `~/.darts/bin`, which needs the
   Command Line Tools (`xcode-select --install`).
-- It asks once before reading an app and before every action; `/yolo` skips both.
+- It asks once before reading an app, and before every action; `/yolo` skips both.
   What it reads goes to your model.
 - A form is filled all at once, with a pointer on each field (up to 20), and is
   submitted only after every field has been checked.
 - It remembers how each app works: steps that worked, and its menus with their
   shortcuts, one file per app in `~/.darts/apps/`. The next run starts with them. It asks before
   saving a note; read, edit or delete the files as you like.
-- It never types into password fields and stays out of password managers.
+- It doesn't type into password fields, and stays out of the password managers it
+  knows. Keep others closed while it works.
+- It reads terminals but never acts in them, or in the app darts runs in.
 
 ## Adding your own tools
 

@@ -332,6 +332,20 @@ describe('remote mcp servers', () => {
     }
   });
 
+  it('fills in a project\'s values without putting them in the environment', async () => {
+    const s = await startServer(standardHandler([{ name: 'echo' }]));
+    try {
+      await withRemoteConfig({ url: s.url, headers: { 'x-api-key': '${DARTS_TEST_ONLY}' } }, async (cwd) => {
+        const { close } = await loadMcpTools(cwd, { log: () => {}, vars: { DARTS_TEST_ONLY: 'mine' } });
+        await close();
+        assert.equal(s.headers[0]['x-api-key'], 'mine');
+        assert.equal(process.env.DARTS_TEST_ONLY, undefined);
+      });
+    } finally {
+      await s.close();
+    }
+  });
+
   it('sends a static token as a bearer header', async () => {
     const s = await startServer(standardHandler([{ name: 'echo' }]));
     try {
