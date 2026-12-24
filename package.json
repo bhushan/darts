@@ -8,6 +8,10 @@
     "type": "git",
     "url": "git+https://github.com/bhushan/darts.git"
   },
+  "homepage": "https://github.com/bhushan/darts#readme",
+  "bugs": {
+    "url": "https://github.com/bhushan/darts/issues"
+  },
   "keywords": [
     "cli",
     "agent",
@@ -23,6 +27,7 @@
   "files": [
     "dist",
     "plugins",
+    "assets",
     "readme.md",
     "DESIGN.md",
     "LICENSE"

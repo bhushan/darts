@@ -1,6 +1,64 @@
-# darts
+<p align="center">
+  <img src="assets/logo.svg" alt="darts logo" width="120" height="120">
+</p>
 
-A CLI coding agent built from scratch on any OpenAI-compatible endpoint.
+<h1 align="center">darts</h1>
+
+<p align="center">
+  A minimal CLI coding agent built from scratch on any OpenAI-compatible endpoint.
+</p>
+
+<p align="center">
+  <a href="#usage"><img src="https://img.shields.io/badge/usage-REPL%20%2F%20single--shot-4169E1?style=flat-square" alt="usage"></a>
+  <img src="https://img.shields.io/badge/node-%E2%89%A520-3C873A?style=flat-square&logo=node.js&logoColor=white" alt="node >= 20">
+  <img src="https://img.shields.io/badge/runtime%20deps-1%20(openai)-8A2BE2?style=flat-square" alt="one runtime dependency">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-E0533D?style=flat-square" alt="license MITNC-1.0"></a>
+  <a href="DESIGN.md"><img src="https://img.shields.io/badge/design-DESIGN.md-6B7280?style=flat-square" alt="design doc"></a>
+</p>
+
+---
+
+**darts** is a coding agent you run from the terminal. Point it at any
+OpenAI-compatible endpoint (OpenAI, Ollama, vLLM, OpenRouter, LM Studio, …)
+and it reads your repo, edits files, runs your tests, searches the web, and
+even drives macOS apps for you — with up to 20 agents working side by side.
+
+No frameworks. No plugin marketplace. One runtime dependency (`openai`).
+Every tool is a single readable file in [`plugins/`](plugins).
+
+## Quick start
+
+```bash
+npm install -g @rckstrbhushan/darts
+
+export OPENAI_API_KEY=sk-...
+
+cd your-project
+darts "fix the failing tests"     # single-shot
+darts                             # or start the REPL
+```
+
+Works with any endpoint — set `OPENAI_BASE_URL` and go:
+
+```bash
+OPENAI_BASE_URL=http://localhost:11434/v1 AGENT_MODEL=llama3 darts "explain this codebase"
+```
+
+## Contents
+
+- [Setup](#setup)
+- [Usage](#usage)
+- [Flags](#flags)
+- [Project instructions](#project-instructions)
+- [Plugins and MCP servers](#plugins-and-mcp-servers)
+- [REPL commands](#repl-commands)
+- [Tools](#tools)
+- [Several things at once](#several-things-at-once)
+- [Computer use (macOS)](#computer-use-macos)
+- [Developing darts](#developing-darts)
+- [Design](#design)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Setup
 
@@ -16,21 +74,25 @@ export OPENAI_API_KEY=sk-...
 
 Optional environment variables (CLI flags override):
 
-| Var               | Default                        |
-|-------------------|--------------------------------|
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1`    |
-| `OPENAI_API_KEY`  | required                       |
-| `AGENT_MODEL`     | `gpt-4o-mini`                  |
-| `AGENT_COMPACT_AT` | `64000` (set it below your model's context window) |
-| `AGENT_MAX_TURNS` | `25` (raise it for long tasks, e.g. `500`) |
+| Var                | Default                                             |
+|--------------------|-----------------------------------------------------|
+| `OPENAI_BASE_URL`  | `https://api.openai.com/v1`                          |
+| `OPENAI_API_KEY`   | required                                             |
+| `AGENT_MODEL`      | `gpt-4o-mini`                                        |
+| `AGENT_COMPACT_AT` | `64000` (set it below your model's context window)   |
+| `AGENT_MAX_TURNS`  | `25` (raise it for long tasks, e.g. `500`)           |
+
+Values in a `.env` file are picked up too — see [`.env.example`](.env.example).
 
 ## Usage
 
 ```bash
-npm start -- "fix the failing tests"      # single-shot
-npm start                                 # REPL
-npm start -- --yolo --model llama3 "..."  # flags
+darts "fix the failing tests"           # single-shot
+darts                                  # REPL
+darts --yolo --model llama3 "..."       # flags
 ```
+
+(From a clone: `npm start -- "task"`.)
 
 ### Flags
 
@@ -138,16 +200,58 @@ royal blue pointer, which shows where it is about to act and what it will do.
   saving a note; read, edit or delete the files as you like.
 - It never types into password fields and stays out of password managers.
 
-Each tool is one file in [`plugins/`](plugins). To add your own, copy
-`plugins/examples/now.js` into a `plugins/` folder in your project.
+## Adding your own tools
 
-In a git project, darts adds `.darts/` (its sessions and saved output) to your
-`.gitignore`.
+Each built-in tool is one file in [`plugins/`](plugins) — plain JS with JSDoc
+types, no build step. Copy [`plugins/examples/now.js`](plugins/examples/now.js)
+into a `plugins/` folder in your project and darts picks it up:
 
-Output too long for the conversation is saved in `.darts/outputs/`
-(deleted after 30 days), where the model can look it up again.
+```js
+/**
+ * @param {{ task: string }} args
+ */
+export default async function now({ task }, { say }) {
+  say(`It is ${new Date().toLocaleTimeString()}`);
+  return `The time is ${new Date().toISOString()}`;
+}
+```
 
-See `DESIGN.md` for the full design and decisions.
+Shared helpers live in `plugins/lib/`. Plugins may import only types from `src/`.
+
+## Developing darts
+
+```bash
+git clone https://github.com/bhushan/darts && cd darts
+npm install
+
+npm start -- "task"    # run from source (tsx)
+npm run dev            # watch mode
+npm test               # full suite (node:test via tsx)
+npm run test:watch     # watch mode
+npm run build          # tsc → dist/ (the global `darts` runs dist/cli.js)
+```
+
+House rules ([AGENTS.md](AGENTS.md)):
+
+- **Build after every source change** — the global `darts` command runs
+  `dist/cli.js`, not the source.
+- **Every tool is a file in `plugins/`** — `npx tsc --noEmit` checks them.
+- **Requests stay cache-friendly** — never change earlier messages, the tool
+  list or its order mid-session, except in `compact()`.
+- **Tests-first where possible** — one `test/*.test.ts` per module.
+- **`src/` stays framework-free** — the only runtime dependency is `openai`.
+
+## Design
+
+[DESIGN.md](DESIGN.md) has the full design and the reasoning behind the
+decisions — the agent loop, compaction, sessions, trust prompts, and why
+darts looks the way it does.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome — see
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to get set up, and the
+[Code of Conduct](CODE_OF_CONDUCT.md) for how we treat each other.
 
 ## License
 
