@@ -271,9 +271,10 @@ func sleepAgain() {
 
 // MARK: - Reading
 
-/// Password managers inside a browser. Extension pages count: many are one.
+/// Password managers inside a browser. Extension pages count, since
+/// many are one, except Chrome's own PDF viewer.
 func isVault(_ url: String) -> Bool {
-    url.range(of: "^(chrome|edge|brave|vivaldi|opera)://(password-manager|settings/passwords)|^(chrome|moz|safari-web)-extension://|^https://([a-z0-9-]+\\.)*(1password\\.(com|ca|eu)|bitwarden\\.(com|eu)|lastpass\\.com|dashlane\\.com|passwords\\.google\\.com|keepersecurity\\.(com|eu)|nordpass\\.com|pass\\.proton\\.me|roboform\\.com)([:/]|$)", options: [.regularExpression, .caseInsensitive]) != nil
+    url.range(of: "^(chrome|edge|brave|vivaldi|opera)://(password-manager|settings/passwords)|^(chrome|moz|safari-web)-extension://(?!mhjfbmdgcfjbbpaeojofohoefgiehjai)|^https://([a-z0-9-]+\\.)*(1password\\.(com|ca|eu)|bitwarden\\.(com|eu)|lastpass\\.com|dashlane\\.com|passwords\\.google\\.com|keepersecurity\\.(com|eu)|nordpass\\.com|pass\\.proton\\.me|roboform\\.com)([:/]|$)", options: [.regularExpression, .caseInsensitive]) != nil
 }
 
 func tree(_ app: NSRunningApplication, only: AXUIElement?) throws -> Reply {
@@ -378,6 +379,9 @@ func recognize(_ app: NSRunningApplication) throws -> Reply {
     guard let window = onScreenWindow(pid) else {
         throw Failure(message: "no window of this app is on the current desktop")
     }
+    if windows(axApp(pid)).compactMap({ page($0) }).contains(where: { isVault(text(attribute($0, kAXURLAttribute))) }) {
+        throw Failure(message: "a password manager page is open there, so it is not read")
+    }
     let nodes = try readPicture(window).map { found -> Reply in
         lastNumber += 1
         targets[lastNumber] = (pid, .spot(found.rect, window: window.id, bounds: window.bounds))
@@ -479,15 +483,18 @@ func shortcutItem(_ pid: pid_t, _ key: String, _ modifiers: [String]) -> AXUIEle
     return nil
 }
 
+func refusePasswordFocus(_ pid: pid_t) throws {
+    if let focused = elementAttribute(axApp(pid), kAXFocusedUIElementAttribute), info(focused, children: false)?.secure == true {
+        throw Failure(message: "the focus is in a password field; ask the user to type it")
+    }
+}
+
 /// A native app in the background ignores Command shortcuts, so choose the
 /// menu item they stand for.
 func shortcut(_ app: NSRunningApplication, _ key: String, _ modifiers: [String]) throws {
     let pid = app.processIdentifier
     // a password field takes keys like any other: type and fill refuse it, so must this
-    if key.count == 1 || key == "space", modifiers.allSatisfy({ $0 == "shift" || $0 == "alt" }) || key == "v",
-        let focused = elementAttribute(axApp(pid), kAXFocusedUIElementAttribute), info(focused, children: false)?.secure == true {
-        throw Failure(message: "the focus is in a password field; ask the user to type it")
-    }
+    if key.count == 1 || key == "space", modifiers.allSatisfy({ $0 == "shift" || $0 == "alt" }) || key == "v" { try refusePasswordFocus(pid) }
     guard !app.isActive, modifiers.contains("cmd"), let item = shortcutItem(pid, key, modifiers) else {
         return try press(pid, key, modifiers)
     }
@@ -522,7 +529,7 @@ func resolve(_ request: Reply) throws -> (pid: pid_t, target: Target) {
     guard let n = request["n"] as? Int, let found = targets[n] else {
         throw Failure(message: "no such element; look again")
     }
-    if let pid = request["pid"] as? Int, pid != Int(found.pid) { throw Failure(message: "that element belongs to another app; look again") }
+    guard request["pid"] as? Int == Int(found.pid) else { throw Failure(message: "that element belongs to another app; look again") }
     switch found.target {
     case .element(let el, _):
         guard let now = info(el, children: false) else { throw Failure(message: "that element is gone; look again") }
@@ -642,11 +649,12 @@ func insert(_ request: Reply) throws -> Bool {
             }
         }
     }
-    let keysAllowed = request["submit"] as? Bool == true || !string.contains(where: \.isNewline)
+    let keysAllowed = !string.contains("\t") && (request["submit"] as? Bool == true || !string.contains(where: \.isNewline))
     if !keysAllowed {
-        // typing would press Return, which can send a message half written
+        // typing would press Return, which can send a message half written, or
+        // Tab, which moves the focus so the rest lands elsewhere
         if web, set(el, kAXValueAttribute, (replace ? string : old + string) as CFString), waitFor(0.5, landed) { return true }
-        throw Failure(message: "in this field a new line would press Return, so nothing was typed. Type one line, or use submit if Return is wanted")
+        throw Failure(message: "in this field a new line would press Return and a tab would leave it, so nothing was typed. Type one line without tabs")
     }
     let app = axApp(pid)
     if let window = elementAttribute(el, kAXWindowAttribute) { try makeMain(window, pid) }
@@ -817,6 +825,7 @@ func menu(_ request: Reply) throws -> Reply {
     if request["press"] as? Bool == true {
         if let own = try ownWindow(request) { try makeMain(own, app.processIdentifier) }
         guard attribute(at, kAXEnabledAttribute) as? Bool ?? true else { throw Failure(message: "\"\(title(at))\" is disabled right now. Some items work only while the app is in front: use open with front: true, then try again") }
+        if shortcutOf(at).lowercased().hasSuffix("+v") { try refusePasswordFocus(app.processIdentifier) } // Paste
         let err = AXUIElementPerformAction(at, kAXPressAction as CFString)
         guard err == .success || err == .cannotComplete else { throw Failure(message: "the menu item did not respond") }
     }
@@ -1136,6 +1145,7 @@ func handle(_ request: Reply) throws -> Reply {
         guard let n = request["n"] as? Int, case .element(let el, _)? = targets[n]?.target, let i = info(el, children: false) else {
             throw Failure(message: "no such element; look again")
         }
+        guard request["pid"] as? Int == Int(targets[n]!.pid) else { throw Failure(message: "that element belongs to another app; look again") }
         return ["value": i.secure ? "" : i.value]
     case "point": return try point(request)
     case "click":
@@ -1173,9 +1183,9 @@ Thread.detachNewThread {
                 reply = ["error": error.localizedDescription]
             }
             reply["id"] = id
-            if let data = try? JSONSerialization.data(withJSONObject: reply) {
-                FileHandle.standardOutput.write(data + Data("\n".utf8))
-            }
+            let data = JSONSerialization.isValidJSONObject(reply) ? try? JSONSerialization.data(withJSONObject: reply) : nil
+            let answer = data ?? (try? JSONSerialization.data(withJSONObject: ["id": id, "error": "that answer could not be passed on"]))
+            if let answer { FileHandle.standardOutput.write(answer + Data("\n".utf8)) }
         }
     }
     DispatchQueue.main.sync { sleepAgain() }

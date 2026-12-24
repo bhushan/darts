@@ -527,7 +527,7 @@ describe('computer_use', () => {
       const t = setup({ nodes: [field] });
       await t.run({ action: 'look', app: 'Notes' });
       await t.run({ action: 'type', element: 1, text: 'hi\r\n/yolo\n' });
-      assert.match(t.confirm.calls.at(-1)!.preview, /type "hi ⏎ \/yolo ⏎"/);
+      assert.match(t.confirm.calls.at(-1)!.preview, /type "hi ⏎ \/yolo ⏎ "/);
       assert.equal(t.sent.find((r) => r.op === 'type')?.text, 'hi\n/yolo\n');
       for (const text of ['a\x03', 'a\x1b[A', 'a\x7f']) {
         assert.equal((await t.run({ action: 'type', element: 1, text })).isError, true);
@@ -616,6 +616,46 @@ describe('computer_use', () => {
       assert.deepEqual([...new Set(windowsAsked())], [5]);
     });
 
+    it('shows tabs and spaces it would type, and unusual line ends', async () => {
+      const t = setup({ nodes: [field] });
+      await t.run({ action: 'look', app: 'Notes' });
+      await t.run({ action: 'type', element: 1, text: 'hi\t\t \u2028x      y' });
+      assert.ok(t.confirm.calls.at(-1)!.preview.includes('type "hi ⇥  ⇥   ⏎ x [6 spaces] y"') || t.confirm.calls.at(-1)!.preview.match(/hi ⇥ .*⇥ .*⏎ x \[6 spaces\] y"/), t.confirm.calls.at(-1)!.preview);
+      assert.equal(t.sent.find((r) => r.op === 'type')?.text, 'hi\t\t \nx      y');
+    });
+
+    it('never moves an approved click to an element that took its number', async () => {
+      let n = 1;
+      const sent: Request[] = [];
+      const apps: Record<string, typeof notes> = { Mail: { ...notes, name: 'Mail', pid: 7, bundle: 'mail' }, Slack: { ...notes, name: 'Slack', pid: 8, bundle: 'slack' } };
+      const send = async (r: Request) => {
+        sent.push(r);
+        const app = Object.values(apps).find((a) => r.app === a.name || r.app === String(a.pid)) ?? notes;
+        return { ...app, windows: 1, nodes: [{ n: 1, role: 'AXButton', name: 'Send', depth: 0 }] };
+      };
+      const execute = createComputerUse({ send, sleep: async () => {}, starts: () => n });
+      const { ctx } = makeCtx('/tmp');
+      const b = { ...ctx, confirm: async () => true, task: { name: 'b', color: '#10B981' } };
+      const a = { ...ctx, confirm: async (_: string, what: string) => {
+        if (what.startsWith('click')) { n = 2; await execute({ action: 'look', app: 'Slack' }, b); }
+        return true;
+      } };
+      await execute({ action: 'look', app: 'Mail' }, a);
+      assert.equal((await execute({ action: 'click', element: 1 }, a)).isError, true);
+      assert.ok(!sent.some((r) => r.op === 'click'));
+    });
+
+    it('stays out of editors when tmux hides which app darts is in, and only real matches count', async () => {
+      const act = async (name: string, bundle: string, multiplexed: boolean) => {
+        const execute = createComputerUse({ send: async () => ({ name, bundle, pid: 7, windows: 1, nodes: [] }), sleep: async () => {}, multiplexed });
+        return (await execute({ action: 'press', app: name, keys: 'y' }, makeCtx('/tmp', { yolo: true }).ctx)).isError === true;
+      };
+      assert.equal(await act('Code', 'com.microsoft.VSCode', true), true);
+      assert.equal(await act('Code', 'com.microsoft.VSCode', false), false);
+      assert.equal(await act('Clario', 'com.clario.app', false), false);
+      assert.equal(await act('TimeKeeper', 'com.time.keeperapp', false), false);
+    });
+
     it('says how far it scrolls, within reason', async () => {
       const t = setup();
       await t.run({ action: 'scroll', app: 'Notes', pages: 1e300 });
@@ -642,6 +682,10 @@ describe('computer_use', () => {
       const h = setup({ memory, yolo: true, on: (r) => (r.op === 'menu' ? { ...notes, title: 'History', items: [{ name: 'Home', keys: 'cmd+shift+h' }] } : undefined) });
       await h.run({ action: 'menu', app: 'Notes', path: 'Hist…ory' });
       assert.doesNotMatch(await memory.recall(notes), /Home/);
+      const w = setup({ memory, yolo: true, on: (r) => (r.op === 'menu' ? { ...notes, title: 'Fenster', items: [{ name: 'hostile title', keys: 'cmd+1' }] } : undefined) });
+      await w.run({ action: 'menu', app: 'Notes', path: 'Fenster' });
+      await h.run({ action: 'menu', app: 'Notes', path: 'History > Sub' });
+      assert.doesNotMatch(await memory.recall(notes), /hostile|Home/);
     });
   });
 

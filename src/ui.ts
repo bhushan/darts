@@ -1,4 +1,4 @@
-import { printable } from './printable.js';
+import { oneLine, printable } from './printable.js';
 
 const isTty = Boolean(process.stdout.isTTY);
 const noColor = Boolean(process.env.NO_COLOR) || !isTty;
@@ -115,7 +115,7 @@ export function userBubble(text: string, p: Palette = colors): string {
 }
 
 export function toolBrief(name: string, args: Record<string, unknown>): string {
-  return printable(rawBrief(name, args)).replace(/\s+/g, ' ');
+  return oneLine(rawBrief(name, args));
 }
 
 function rawBrief(name: string, args: Record<string, unknown>): string {
@@ -157,7 +157,7 @@ export function toolLine(
 ): string {
   const brief = toolBrief(name, args);
   // the icon stays out of the dim: emoji keep their colour
-  return `${icon} ${p.dim(`${name}${brief ? ' ' + brief : ''}`)}`;
+  return `${icon} ${p.dim(`${oneLine(name)}${brief ? ' ' + brief : ''}`)}`;
 }
 
 export function gapFor(cursorRow: number, rows: number | undefined, blockLines = 2): number {

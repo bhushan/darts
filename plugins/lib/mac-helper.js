@@ -42,6 +42,9 @@ async function build() {
   return file;
 }
 
+/** Half a character is not valid JSON to the helper. @param {string} _key @param {unknown} value */
+const wellFormed = (_key, value) => (typeof value === 'string' ? value.replace(/[\ud800-\udfff]/gu, '\ufffd') : value);
+
 let started = 0;
 /** The numbers of elements hold for one start only. */
 export const starts = () => started;
@@ -100,7 +103,7 @@ async function start() {
           child.kill('SIGKILL'); // stuck on an app that does not answer
         }, request.op === 'ocr' ? OCR_TIMEOUT_MS : TIMEOUT_MS);
         waiting.set(id, { resolve, reject, timer });
-        child.stdin.write(`${JSON.stringify({ ...request, id })}\n`);
+        child.stdin.write(`${JSON.stringify({ ...request, id }, wellFormed)}\n`);
       }));
       line = reply.catch(() => {});
       return reply;

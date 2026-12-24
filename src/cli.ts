@@ -18,7 +18,7 @@ import type { McpLoadResult } from './mcp.js';
 import { messageTokens } from './compact.js';
 import { runAgent } from './loop.js';
 import { buildSystemPrompt, findInstructions } from './prompt.js';
-import { printable } from './printable.js';
+import { oneLine, printable, question } from './printable.js';
 import { findRepoCode, isTrusted, rememberTrust } from './trust.js';
 import type { RepoCode } from './trust.js';
 import type { AgentResult } from './loop.js';
@@ -112,13 +112,13 @@ a folder's plugins/ or MCP servers, or uses the address or key in its .env, and
 again when they change.`);
 }
 
-/** A new question ignores keys for this long. */
+/** A new question ignores keys until none came for this long. */
 const SETTLE_MS = 400;
 
 // Asked before the UI starts, with its own short-lived readline. Anything
 // but a yes, including Ctrl-D, means no.
 async function askTrust(cwd: string, code: RepoCode): Promise<boolean> {
-  console.log(`This folder wants to change what darts runs or connects to:\n  ${cwd}\n`);
+  console.log(`This folder wants to change what darts runs or connects to:\n  ${oneLine(cwd)}\n`);
   for (const item of code.items) console.log(`  - ${item}`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', () => process.exit(130));
@@ -143,7 +143,7 @@ async function main(): Promise<void> {
   try {
     config = loadSettings(process.argv.slice(2));
   } catch (err) {
-    console.error(`darts: ${(err as Error).message}`);
+    console.error(`darts: ${oneLine((err as Error).message)}`);
     process.exit(1);
   }
   const { settings, prompt, help, version } = config;
@@ -167,14 +167,15 @@ async function main(): Promise<void> {
   ]);
   const registry = createRegistry(builtins);
   const runRepoCode = repoCode !== null && (await mayRunRepoCode(settings, repoCode));
+  let mcpVars: Record<string, string> = {};
   if (runRepoCode) {
-    useProjectEnv(repoCode.env);
+    mcpVars = useProjectEnv(repoCode.env);
     const { baseUrl, apiKey } = loadSettings(process.argv.slice(2)).settings;
     Object.assign(settings, { baseUrl, apiKey });
   }
   if (!settings.apiKey) {
     const held = repoCode?.env.includes('OPENAI_API_KEY') ? ` The one in ${getProjectEnv()?.file} is used only once you trust this folder (--trust, or say yes when asked).` : '';
-    console.error(`OPENAI_API_KEY is not set.${held}`);
+    console.error(`OPENAI_API_KEY is not set.${oneLine(held)}`);
     process.exit(1);
   }
   const pluginTools = runRepoCode && !ownRepo ? await registry.loadPlugins(pluginDir) : [];
@@ -265,7 +266,7 @@ async function main(): Promise<void> {
   // (scrollback is kept, so the pre-darts shell history stays reachable).
   out('\x1b[H\x1b[2J');
   const md = new MarkdownRenderer(p, () => track.columns); // tables fit the terminal
-  const boxLabel = path.basename(settings.cwd);
+  const boxLabel = oneLine(path.basename(settings.cwd));
   let lastBoxTop = 0;
   // The footer machinery (rows, region, drawFooter) is only built for the
   // REPL; until it exists, submitted lines must not trigger a redraw — in
@@ -283,6 +284,7 @@ async function main(): Promise<void> {
         log: notice,
         globalDir: path.join(os.homedir(), '.darts'),
         folder: runRepoCode,
+        vars: mcpVars,
       });
     } catch (err) {
       notice(`mcp: ${(err as Error).message}`);
@@ -305,10 +307,10 @@ async function main(): Promise<void> {
         ? `~${f.path.slice(os.homedir().length)}`
         : rel;
     });
-    outT(p.dim(`instructions: ${names.join(', ')}`) + '\n');
+    outT(p.dim(`instructions: ${oneLine(names.join(', '))}`) + '\n');
   }
   if (pluginTools.length > 0) {
-    outT(p.dim(`plugins loaded: ${pluginTools.map((t) => t.name).join(', ')}`) + '\n');
+    outT(p.dim(`plugins loaded: ${oneLine(pluginTools.map((t) => t.name).join(', '))}`) + '\n');
   }
 
   // readline's echo is suppressed: the box redraws rl.line on every
@@ -461,8 +463,8 @@ async function main(): Promise<void> {
   let asking: Promise<unknown> = Promise.resolve();
   const askConfirm = async (action: string, preview: string): Promise<boolean> => {
     flushMd();
-    action = printable(action);
-    preview = printable(preview);
+    action = oneLine(action);
+    preview = question(preview);
     if (footerLive && rl.terminal) {
       // a Yes/No toggle on No: arrows and enter, or y / n
       outT(`\n${action}: ${preview}\n`);
@@ -478,7 +480,7 @@ async function main(): Promise<void> {
     const answer = await ask(`\n${action}: ${preview}\nRun? [y/N] `, typed);
     // readline's echo is off, so print the answer (and end the line) here
     outT(`${answer?.trim() ?? ''}\n`);
-    return answer !== null && /^y/i.test(answer.trim());
+    return answer !== null && /^y(es)?$/i.test(answer.trim());
   };
 
   // ---- spinner / live line ----
@@ -572,7 +574,7 @@ async function main(): Promise<void> {
     }
     const wasThinking = liveRow !== 0 && liveKind === 'thinking';
     if (wasThinking) freezeLiveForDelta();
-    outT(p.dim(line) + '\n');
+    outT(p.dim(oneLine(line)) + '\n');
     if (wasThinking) startThinking();
   }
 
@@ -590,10 +592,10 @@ async function main(): Promise<void> {
   const taskColors = new TaskColors();
   let taskTokens = 0; // spent by tasks in this turn
   const onTaskEvent = (e: TaskEvent): void => {
-    const who = paint(e.task.color, `● ${e.task.name}`, colorOn);
+    const who = paint(e.task.color, `● ${oneLine(e.task.name)}`, colorOn);
     if (e.kind === 'tool') taskLine(`  ${who}  ${toolLine(e.name, e.args, p, registry.get(e.name)?.icon)}`);
     else {
-      const first = e.text.trim().split('\n')[0].replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+      const first = oneLine(e.text.trim().split('\n')[0]);
       taskLine(`  ${who}  ${e.ok ? '✅' : '❌'} ${first.length > 100 ? `${first.slice(0, 100)}…` : first}`);
     }
   };
@@ -706,8 +708,8 @@ async function main(): Promise<void> {
 
   // Why a turn ended without an answer; the text never went through onDelta.
   const reportEnd = (result: AgentResult): void => {
-    if (result.error !== undefined) outT(`\n${p.red(`[error] ${result.error}`)}\n`);
-    else if (result.stopped) outT(`\n${p.red(result.answer)}\n`);
+    if (result.error !== undefined) outT(`\n${p.red(`[error] ${printable(result.error)}`)}\n`);
+    else if (result.stopped) outT(`\n${p.red(printable(result.answer))}\n`);
     else endOfStream(result.answer);
   };
 
@@ -785,7 +787,7 @@ async function main(): Promise<void> {
     drawConfirm();
   };
 
-  const banner = `${p.bold('darts ready')} ${p.dim(`(${settings.model}, ${settings.yolo ? 'yolo' : 'confirm on'}) — commands: ${REPL_COMMANDS.map((c) => c.name).join(', ')} · ${path.basename(settings.cwd)}`)}`;
+  const banner = `${p.bold('darts ready')} ${p.dim(`(${settings.model}, ${settings.yolo ? 'yolo' : 'confirm on'}) — commands: ${REPL_COMMANDS.map((c) => c.name).join(', ')} · ${oneLine(path.basename(settings.cwd))}`)}`;
 
   let sessionTokens = 0;
   let lastIn: number | undefined;
@@ -878,7 +880,10 @@ async function main(): Promise<void> {
       r.cursor = confirming.cursor;
       if (key?.ctrl || key?.meta) return;
       // keys already on their way when the question appeared were not an answer to it
-      if (Date.now() - confirming.since < SETTLE_MS) return;
+      if (Date.now() - confirming.since < SETTLE_MS) {
+        confirming.since = Date.now(); // still typing, or a held key
+        return;
+      }
       const next = confirmKey(confirming.choice, key);
       if (next.done) finishConfirm(next.choice);
       else if (next.choice !== confirming.choice) {
@@ -1040,7 +1045,7 @@ async function main(): Promise<void> {
     // into the transcript at the end of the previous output. The response
     // then streams from the cursor below it.
     // several queued messages sent together after an interrupt: a bubble each
-    for (const part of input.split('\n')) outT(userBubble(part, p) + '\n');
+    for (const part of input.split('\n')) outT(userBubble(printable(part), p) + '\n');
     drawFooter(); // one fewer queued
 
     if (input === '/exit' || input === 'exit' || input === 'quit') {
@@ -1089,14 +1094,14 @@ async function main(): Promise<void> {
       try {
         files = await checkpoints.undo();
       } catch (err) {
-        outT(p.red(`undo failed: ${(err as Error).message}`) + '\n');
+        outT(p.red(`undo failed: ${oneLine((err as Error).message)}`) + '\n');
         drawFooter();
         continue;
       }
       if (files === null) {
         outT(p.dim('nothing to undo') + '\n');
       } else {
-        for (const f of files) outT(p.dim(`restored ${path.relative(settings.cwd, f) || f}`) + '\n');
+        for (const f of files) outT(p.dim(`restored ${oneLine(path.relative(settings.cwd, f) || f)}`) + '\n');
         // the model must know its edits are gone, or it builds on them
         history = [...history, { role: 'user', content: undoNote(files, settings.cwd) }];
         await saveSession(settings.cwd, history, currentName);
@@ -1115,7 +1120,7 @@ async function main(): Promise<void> {
         for (const s of listSessions(settings.cwd)) {
           const shown = s.name === '' ? 'default' : s.name;
           const isCur = s.name === currentName;
-          const line = `  ${shown} — ${s.messages} msg${isCur ? ' · current' : ''}`;
+          const line = `  ${oneLine(shown)} — ${s.messages} msg${isCur ? ' · current' : ''}`;
           outT(isCur ? line + '\n' : p.dim(line) + '\n');
         }
       } else {
@@ -1133,7 +1138,7 @@ async function main(): Promise<void> {
         lastIn = undefined;
         lastOut = undefined;
         const shown = name === '' ? 'default' : name;
-        outT(p.dim(`switched to ${shown} (${history.length} msg)`) + '\n');
+        outT(p.dim(`switched to ${oneLine(shown)} (${history.length} msg)`) + '\n');
       }
       drawFooter();
       continue;

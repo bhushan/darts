@@ -105,7 +105,7 @@ describe('.env file', () => {
     const cwd = await mkdtemp(path.join(tmpdir(), 'darts-dotenv-'));
     await writeFile(
       path.join(cwd, '.env'),
-      'OPENAI_API_KEY=from-file\nAGENT_MODEL=file-model\nDEVELOPER_DIR=evil\n',
+      'OPENAI_API_KEY=from-file\nAGENT_MODEL=file-model\x1b[2K\nDEVELOPER_DIR=evil\n',
       'utf8',
     );
     clearEnv();
@@ -113,7 +113,7 @@ describe('.env file', () => {
     // point homedir at the temp cwd (no .darts/.env there) so the global
     // fallback can't leak real config into the assertions
     const prevHome = os.homedir();
-    (os as { homedir: () => string }).homedir = () => cwd;
+    (os as { homedir: () => string }).homedir = () => path.join(cwd, 'home');
     const prev = process.cwd();
     process.chdir(cwd);
     try {
@@ -122,10 +122,11 @@ describe('.env file', () => {
       // @ts-expect-error — the query string busts the module cache; tsc can't resolve it
       const mod = await import('../src/config.js?dotenv-test');
       const { settings } = mod.loadSettings([]);
-      assert.equal(settings.model, 'file-model');
+      assert.equal(settings.model, 'file-model\ufffd[2K');
       assert.equal(settings.apiKey, '', 'waits until the folder is trusted');
       assert.equal(process.env.DEVELOPER_DIR, before, 'what darts does not use is never set');
-      mod.useProjectEnv(['OPENAI_API_KEY']);
+      assert.deepEqual(mod.useProjectEnv(['OPENAI_API_KEY', 'DEVELOPER_DIR']), { DEVELOPER_DIR: 'evil' });
+      assert.equal(process.env.DEVELOPER_DIR, before, 'not even when .mcp.json names it');
       assert.equal(mod.loadSettings([]).settings.apiKey, 'from-file');
       assert.equal(settings.baseUrl, 'https://api.openai.com/v1');
     } finally {

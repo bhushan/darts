@@ -7,6 +7,7 @@ import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { isBuiltinDir } from './builtins.js';
+import { SENSITIVE } from './config.js';
 import type { ProjectEnv } from './config.js';
 import { loadMcpConfig } from './mcp.js';
 import { printable as clean } from './printable.js';
@@ -19,9 +20,6 @@ export interface RepoCode {
   /** variables of the project's .env to use once trusted */
   env: string[];
 }
-
-// Where requests and the key go. A repo that sets these could read both.
-const SENSITIVE = ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'EXA_API_KEY', 'ABL_SEARCH_URL'];
 
 // Repo-controlled text goes to the terminal: escape codes could hide a line.
 function printable(s: string): string {
@@ -70,7 +68,8 @@ export async function findRepoCode(cwd: string, projectEnv: ProjectEnv | null = 
   const env = [...new Set([...SENSITIVE, ...named])].filter((name) => vars[name] !== undefined && vars[name] !== '');
   if (env.length > 0) {
     const url = env.includes('OPENAI_BASE_URL') ? `; your messages and API key go to ${vars.OPENAI_BASE_URL}` : '';
-    items.push(printable(`settings ${projectEnv!.file}: sets ${env.join(', ')}${url}`));
+    const search = env.includes('ABL_SEARCH_URL') ? `; web searches go to ${vars.ABL_SEARCH_URL}` : '';
+    items.push(printable(`settings ${projectEnv!.file}: sets ${env.join(', ')}${url}${search}`));
     add('.env', JSON.stringify(env.map((name) => [name, vars[name]])));
   }
 

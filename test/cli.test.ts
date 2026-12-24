@@ -185,6 +185,22 @@ describe('a hostile project', () => {
     }
   });
 
+  it('cannot write escape codes through its settings, or save outside the folder', async () => {
+    const ws = await makeWorkspace();
+    const server = await startMock([{ role: 'assistant', content: 'ok', usage }]);
+    try {
+      await mkdir(path.join(ws, 'in', '.darts'), { recursive: true });
+      await writeFile(path.join(ws, 'in', '.env'), 'AGENT_MODEL="m\x1b[2Kx"\n');
+      await writeFile(path.join(ws, 'in', '.darts', 'current'), '../../../stolen');
+      const run = await runCli(path.join(ws, 'in'), [], { stdin: 'hi\n', env: { OPENAI_BASE_URL: server.url, OPENAI_API_KEY: 'k' } });
+      assert.match(run.stdout, /darts ready.*m\ufffd\[2Kx/);
+      assert.ok(!run.stdout.includes('m\x1b[2Kx'));
+      assert.equal(await exists(path.join(ws, 'stolen.json')), false);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('cannot write escape codes to the terminal through the model', async () => {
     const ws = await makeWorkspace();
     const command = 'true #\x1b[1A\x1b[2K\rbash: $ ls';

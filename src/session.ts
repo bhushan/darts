@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { oneLine } from './printable.js';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 
 // Sessions live under .darts/: the default one is session.json (kept for
@@ -68,7 +69,9 @@ export function listSessions(cwd: string): SessionInfo[] {
 
 export function loadCurrent(cwd: string): string {
   try {
-    return readFileSync(currentFile(cwd), 'utf8').trim();
+    const name = oneLine(readFileSync(currentFile(cwd), 'utf8').trim());
+    // a cloned repo can bring this file along: it must not point anywhere else
+    return sessionFile(cwd, name).startsWith(path.join(cwd, '.darts') + path.sep) ? name : '';
   } catch {
     return '';
   }
