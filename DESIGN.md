@@ -56,6 +56,7 @@ user prompt
 | `bash`        | `command`, `timeout?`                       | own process group, empty stdin; the default 120s timeout kills the whole group; keeps the first and last ~15KB of each stream, and saves longer output whole; background processes holding its output stop when darts exits |
 | `web_search`  | `query`, `count?`                           | Exa's hosted MCP endpoint; results marked untrusted |
 | `web_fetch`   | `url`, `offset?`                            | HTML to text, 40k chars a call; URLs no search returned ask first |
+| `computer_use` | `action`, then `app`, `element`, `text`, ... | macOS only; see Computer use |
 
 All tools take paths relative to cwd (absolute allowed). No sandbox in v1;
 path escapes are noted but permitted.
@@ -73,6 +74,34 @@ path escapes are noted but permitted.
 - Confirmation prompt shows the action + a short preview; `y/N` to run. On a
   terminal only a line entered after the prompt counts, so a queued message
   can't approve a command.
+
+## Computer use
+
+`plugins/computer_use.js` is the tool, `lib/computer.js` its logic (testable
+without a Mac app), `lib/mac-helper.swift` the macOS side, and
+`lib/mac-helper.js` builds that and keeps one running, as JSON lines over stdio.
+
+- **Text, not screenshots.** `look` prints the accessibility tree, one line per
+  element, with a number on whatever can be acted on. Any text model can use it,
+  a page costs far fewer tokens than an image, and there are no coordinates to
+  miss. Browsers expose the whole page the same way, so there is no browser
+  driver, extension or separate profile. Chromium and Electron build that tree
+  only when asked (`AXEnhancedUserInterface`, `AXManualAccessibility`).
+- **Background.** Clicks are accessibility actions; keys go to the app's process.
+  The user's pointer and focus stay put, except when an app brings itself forward.
+  Background apps ignore wheel events and Command shortcuts, so scrolling works the
+  scroll bar (page keys on the web), a shortcut presses its menu item, and
+  replacing selects the text range.
+- **Actions answer with a diff** of the screen, so most steps need no second look.
+  An element keeps its number while the helper runs.
+- **Safety.** One question per app before reading it, one per action. The helper
+  checks that the element still has the approved role and name. Typing needs the
+  field to have the focus, and Return is pressed only there. No password fields,
+  no password managers, even in yolo.
+- **Pointer.** A click-through panel shows the target and the action while the
+  user is asked and while it runs.
+- **OCR** (`ocr: true`) is the fallback for apps that expose nothing: text found
+  in a picture of the window, on this Mac, clicked by position.
 
 ## Config
 

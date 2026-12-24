@@ -130,6 +130,11 @@ export function toolBrief(name: string, args: Record<string, unknown>): string {
       return clip(String(args.query ?? ''));
     case 'web_fetch':
       return clip(String(args.url ?? ''));
+    case 'computer_use': {
+      const element = args.element === undefined ? undefined : `[${String(args.element)}]`;
+      const parts = [args.action, args.app, element, args.url ?? args.text ?? args.keys ?? args.path ?? args.find];
+      return clip(parts.filter((x) => x !== undefined).map(String).join(' '));
+    }
     default:
       return clip(JSON.stringify(args));
   }

@@ -99,9 +99,27 @@ commands above the input box; they narrow as you type (`/c` → `/clear`).
 | `bash`        | run a shell command, captures output (asks first) |
 | `web_search`  | search the web (Exa, free; `EXA_API_KEY` raises limits) |
 | `web_fetch`   | fetch a page as text; URLs no search returned ask first |
+| `computer_use` | read and operate any macOS app or browser in the background |
 
 Read-only tools (`read_file`, `list_dir`, `grep`, `glob`, `web_search`) run in
 parallel when the model asks for several at once.
+
+### Computer use (macOS)
+
+Ask for something in any app, e.g. "find the invoice from March in Mail" or "fill
+in the form open in Chrome". darts reads the app as text through the macOS
+Accessibility API and presses its buttons directly. It works with any model, uses
+your own signed-in windows, and leaves your mouse alone: the agent has its own
+orange pointer, which shows where it is about to act and what it will do.
+
+- Allow your terminal app under System Settings > Privacy & Security >
+  Accessibility. Reading an app that draws its own interface (`ocr`) also needs
+  Screen & System Audio Recording.
+- The first use builds a small helper into `~/.darts/bin`, which needs the
+  Command Line Tools (`xcode-select --install`).
+- It asks once before reading an app and before every action; `/yolo` skips both.
+  What it reads goes to your model.
+- It never types into password fields and stays out of password managers.
 
 Each tool is one file in [`plugins/`](plugins). To add your own, copy
 `plugins/examples/now.js` into a `plugins/` folder in your project.
