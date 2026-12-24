@@ -3,91 +3,149 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>darts: a coding agent that can also use your Mac</title>
-<meta name="description" content="A small coding agent for your terminal. It works with any OpenAI-compatible model, runs up to 20 agents at once, and operates your Mac apps in the background.">
+<title>darts: a coding agent with up to twenty cursors</title>
+<meta name="description" content="darts is a small coding agent for your terminal. It fixes code and runs tests with any OpenAI-compatible model, and on a Mac it works in your apps, up to 20 agents at a time.">
 <link rel="canonical" href="https://bhushan.github.io/darts/">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
-<meta property="og:title" content="darts">
-<meta property="og:description" content="A small coding agent for your terminal that can also use your Mac.">
+<link rel="preload" href="fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<meta property="og:title" content="darts: a coding agent with up to twenty cursors">
+<meta property="og:description" content="A small coding agent for your terminal that also works in your Mac's apps.">
 <meta property="og:url" content="https://bhushan.github.io/darts/">
 <meta property="og:image" content="https://bhushan.github.io/darts/social.png">
 <meta name="twitter:card" content="summary_large_image">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#10142a);--ink:light-dark(#141a33,#eef0fa);--soft:light-dark(#4d5573,#b3bad6);--line:light-dark(#d9deee,#2f3760);--link:light-dark(#2747b8,#9db4ff);--blue:#4169e1;--deep:#141a33}
+@font-face{font-family:"Funnel Display";src:url(fonts/funnel-display.woff2) format("woff2");font-weight:300 800;font-display:swap}
+@font-face{font-family:"Funnel Sans";src:url(fonts/funnel-sans.woff2) format("woff2");font-weight:300 800;font-display:swap}
+:root{color-scheme:light;--blue:#4169e1;--press:#2747b8;--navy:#0c1645;--soft:#4a5583;--rule:#cfd8f6;--gut:max(5vw,18px);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-x:clip}
-a{color:var(--link)}:focus-visible{outline:3px solid #f97316;outline-offset:3px}
-.band{padding:clamp(40px,6vw,84px) max(5vw,18px)}.in{max-width:1120px;margin:auto}
-header{background:var(--blue);color:#fff}header a{color:#fff}
-nav{display:flex;gap:8px 24px;flex-wrap:wrap;align-items:center;padding:18px max(5vw,18px,(100vw - 1120px)/2)}nav b{display:flex;gap:10px;align-items:center;font-size:20px;margin-right:auto}nav a{text-decoration:none;padding:8px 0}nav a:hover{text-decoration:underline}
-.top{padding:clamp(28px,4vw,56px) max(5vw,18px) 0}
-h1{font-size:clamp(36px,6vw,64px);line-height:1.04;letter-spacing:-.025em;margin:0 0 18px;max-width:15ch;text-wrap:balance}
-h2{font-size:clamp(27px,3.6vw,40px);line-height:1.12;letter-spacing:-.02em;margin:0 0 16px;max-width:22ch;text-wrap:balance}h3{font-size:19px;margin:0 0 4px}
-p{max-width:62ch;margin:0 0 16px}.lead{font-size:20px;max-width:52ch}
-.get{display:flex;flex-wrap:wrap;gap:12px;margin:26px 0 8px}.get code{background:var(--deep);color:#fff;padding:13px 18px;border-radius:10px;overflow-x:auto;max-width:100%;white-space:nowrap}
-button{font:600 16px/1 inherit;font-family:inherit;min-height:48px;padding:0 20px;border:0;border-radius:10px;background:#fff;color:var(--deep);cursor:pointer}
-.pic{display:block;width:100%;max-width:1200px;height:auto;margin:14px auto 0}
-code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:15px}
-pre{background:var(--deep);color:#e6e9f7;padding:20px;border-radius:12px;overflow-x:auto;line-height:1.7;margin:0}
-.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(28px,5vw,72px);align-items:center}
-.asks{list-style:none;margin:28px 0 0;padding:0}.asks li{padding:18px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:6px 40px}.asks b{font-size:20px;line-height:1.35}.asks span{color:var(--soft)}
-.dark{background:var(--deep);color:#fff}.dark p,.dark dd{color:#c3c9e2}.dark a{color:#9db4ff}
-dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 48px;margin:28px 0 0}dt{font-weight:700;font-size:19px}dd{margin:4px 0 0}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:11px 14px 11px 0;border-bottom:1px solid var(--line)}td code{overflow-wrap:anywhere}
-footer{padding:32px max(5vw,18px);color:var(--soft);font-size:15px}
-@media(max-width:760px){.two,.asks li,dl{grid-template-columns:minmax(0,1fr)}}
+html{scroll-behavior:smooth}
+body{margin:0;background:#fff;color:var(--navy);font:400 18px/1.55 "Funnel Sans",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--press);text-underline-offset:.18em}
+:focus-visible{outline:3px solid #f97316;outline-offset:3px;border-radius:4px}
+h1,h2{font-family:"Funnel Display",system-ui,sans-serif;text-wrap:balance;margin:0}
+h1{font-size:clamp(44px,7.4vw,112px);font-weight:700;line-height:.95;letter-spacing:-.022em;max-width:10.5ch}
+h2{font-size:clamp(34px,5vw,66px);font-weight:600;line-height:1.02;letter-spacing:-.018em;max-width:16ch}
+p{margin:0;max-width:56ch}
+code,pre,kbd{font-family:var(--mono);font-size:.86em}
+pre{margin:0;overflow-x:auto;line-height:1.75}
+
+/* hero: the desktop */
+.desk{background:var(--blue);color:#fff;padding:0 var(--gut)}
+.desk a{color:#fff}
+nav{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:center;padding:20px 0}
+nav a{text-decoration:none;padding:10px 0}nav a:hover{text-decoration:underline}
+nav .home{font:700 26px/1 "Funnel Display",system-ui,sans-serif;letter-spacing:-.03em;margin-right:auto}
+.pitch{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px 5vw;align-items:end;padding:clamp(28px,5vw,72px) 0 clamp(32px,4vw,56px)}
+.pitch p{font-size:clamp(18px,1.5vw,21px);line-height:1.45}
+.get{display:flex;margin:22px 0 12px;max-width:470px;background:#fff;border-radius:6px;color:var(--navy)}
+.get code{flex:1;padding:15px 0 15px 16px;overflow-x:auto;white-space:nowrap;font-size:15px}
+.get button{flex:none;border:0;background:none;color:var(--press);font:600 16px/1 "Funnel Sans",system-ui,sans-serif;padding:0 18px;min-height:48px;cursor:pointer}
+.pitch small{font-size:15px;line-height:1.4;display:block}
+
+/* the form the cursors fill */
+.sheet{position:relative;background:#fff;color:var(--navy);border-radius:10px 10px 0 0;padding:clamp(16px,2.4vw,34px) clamp(14px,2.6vw,38px) clamp(24px,3vw,40px);max-width:1440px;margin:auto}
+.ask{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between;font:500 clamp(14px,1.3vw,17px)/1.4 var(--mono);margin-bottom:22px}
+.ask b{color:var(--press);font-weight:600}
+.ask button{font:600 16px/1 "Funnel Sans",system-ui,sans-serif;color:var(--press);background:none;border:0;padding:0;min-height:44px;cursor:pointer;text-decoration:underline;text-underline-offset:.18em}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px 20px}
+.f span{display:block;font-size:14px;color:var(--soft);line-height:1.3;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f i{display:block;font-style:normal;height:40px;line-height:36px;padding:0 10px;border:2px solid var(--rule);border-radius:4px;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f.on i{border-color:var(--c)}
+.send{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;margin-top:24px}
+.send>span{background:var(--navy);color:#fff;font-weight:600;border-radius:4px;padding:12px 34px}
+.send>span.hit{background:var(--blue)}
+.send em{font-style:normal;color:var(--soft)}
+.cur{position:absolute;left:0;top:0;z-index:2;pointer-events:none;will-change:transform}
+.cur svg{display:block;width:22px;height:31px;overflow:visible}
+.cur b{position:absolute;left:15px;top:23px;background:var(--c);color:var(--t,#fff);font:600 13px/1 "Funnel Sans",system-ui,sans-serif;padding:5px 9px 6px;border-radius:3px 10px 10px 10px;white-space:nowrap}
+
+/* the rest is quiet */
+section{padding:clamp(64px,10vw,150px) var(--gut) 0}
+.wrap{max-width:1440px;margin:auto}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:36px 6vw;align-items:start}
+.split p+p{margin-top:16px}.split h2+p{margin-top:24px}
+.log{background:var(--navy);color:#dfe6ff;border-radius:8px;padding:clamp(18px,2.4vw,32px);font:14.5px/1.85 var(--mono);overflow-x:auto;white-space:pre}
+.log b{font-weight:600;color:var(--c)}.log u{text-decoration:none;color:#fff}.log s{text-decoration:none;color:#93a2dc}
+.note{font-size:15px;color:var(--soft);margin-top:12px}
+.see{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);margin-top:clamp(32px,4vw,56px);border:2px solid var(--navy);border-radius:8px;overflow:hidden}
+.mail{padding:clamp(18px,2.6vw,36px);display:grid;gap:14px;align-content:start}
+.mail div{border-bottom:2px solid var(--rule);padding:6px 4px}.mail .body{min-height:96px}
+.mail span{justify-self:start;background:var(--blue);color:#fff;font-weight:600;border-radius:4px;padding:10px 26px}
+.mail label{color:var(--soft);margin-right:10px}
+.text{background:var(--navy);color:#dfe6ff;padding:clamp(18px,2.6vw,36px);font:15px/2.1 var(--mono);overflow-x:auto}
+.text div{white-space:pre;padding:0 8px;margin-left:-8px;border-radius:4px}
+.text b{color:#ffd34d;font-weight:600}
+.see [data-k].lit{background:#ffd34d;color:var(--navy)}.see [data-k].lit b,.see [data-k].lit label{color:inherit}
+.rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 6vw;margin:clamp(32px,4vw,56px) 0 0}
+.rules dt{font:600 24px/1.2 "Funnel Display",system-ui,sans-serif;letter-spacing:-.015em}.rules dd{margin:6px 0 0;color:var(--soft);max-width:48ch}
+table{border-collapse:collapse;width:100%;margin-top:22px}td{padding:12px 16px 12px 0;border-top:2px solid var(--rule);overflow-wrap:anywhere}td:first-child{font-weight:600;white-space:nowrap;overflow-wrap:normal}
+.code{border-left:0;background:#edf1ff;border-radius:8px;padding:clamp(18px,2.4vw,30px);font-size:16px}
+footer{margin-top:clamp(72px,10vw,150px);background:var(--blue);color:#fff;padding:clamp(36px,5vw,72px) var(--gut)}
+footer a{color:#fff}footer .wrap{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px 5vw;align-items:end}
+footer strong{font:700 clamp(36px,5vw,66px)/1.02 "Funnel Display",system-ui,sans-serif;letter-spacing:-.018em}
+footer p{font-size:16px}
+@media(max-width:1000px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:820px){.pitch,.split,.see,footer .wrap{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){body{font-size:17px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.f i{height:36px;line-height:32px;font-size:15px}.rules{grid-template-columns:minmax(0,1fr)}.cur b{font-size:12px;padding:4px 7px 5px}.log,.text{font-size:13px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
-<header>
-<nav><b><img src="logo.svg" width="34" height="34" alt="">darts</b><a href="#start">Get started</a><a href="https://github.com/bhushan/darts/blob/main/DESIGN.md">Design</a><a href="https://github.com/bhushan/darts">GitHub</a></nav>
-<div class="top"><div class="in">
-<h1>A coding agent that can also use your Mac</h1>
-<p class="lead">darts lives in your terminal. It fixes code, runs your tests and works in your apps, with up to 20 agents at once and any OpenAI-compatible model.</p>
+<header class="desk"><div class="wrap">
+<nav><a class="home" href="./">darts</a><a href="#setup">Set up</a><a href="https://github.com/bhushan/darts/blob/main/DESIGN.md">How it's built</a><a href="https://github.com/bhushan/darts">GitHub</a></nav>
+<div class="pitch">
+<h1>A coding agent with up to twenty cursors</h1>
+<div>
+<p>darts runs in your terminal. It fixes code and runs your tests, and on a Mac it works in your apps too, while your own mouse stays yours.</p>
 <div class="get"><code id="cmd">npm install -g @rckstrbhushan/darts</code><button id="copy">Copy</button></div>
-<p>Node 20 or later. Operating apps needs macOS; everything else also works on Linux.</p>
+<small>Needs Node 20 and any OpenAI-compatible model. Working in apps needs macOS; the rest also runs on Linux.</small>
 </div></div>
-<img class="pic" src="hero.svg" width="1200" height="560" alt="Named pointers in different colours fill in a form, start music and run tests at the same time.">
+</div>
+<div class="sheet" id="sheet">
+<div class="ask"><span><b>&gt;</b> fill in this form for Asha Rao, then submit it</span><button id="again">Run it again</button></div>
+<div class="grid" id="grid" role="img" aria-label="A sign-up form with twenty fields. Twenty named cursors, each a different colour, fill one field each at the same time. Then a blue cursor named darts presses Submit."></div>
+<div class="send"><span id="submit" aria-hidden="true">Submit</span><em id="state">20 of 20 fields checked, then submitted</em></div>
+</div>
 </header>
 <main>
-<section class="band"><div class="in">
-<h2>Ask for one thing, or several</h2>
-<p>When the parts don't depend on each other, darts gives each one its own agent. You can tell them apart by name and colour, in the terminal and on screen.</p>
-<ul class="asks">
-<li><b>“Fix the failing tests and explain what was wrong”</b><span>Reads the code, makes the change, runs the tests again. <code>/undo</code> puts its file edits back.</span></li>
-<li><b>“Play some music in Spotify, and run the tests”</b><span>Two agents, two pointers, at the same time.</span></li>
-<li><b>“Compare this keyboard's price on these five shops”</b><span>Five agents, each in its own Chrome window, then one answer.</span></li>
-<li><b>“Fill in the form open in Chrome with my details”</b><span>Fills every text field in one go, and submits only after checking each one.</span></li>
-</ul></div></section>
-<section class="band dark"><div class="in">
-<h2>It works in your apps without taking your mouse</h2>
-<p>darts reads a window as text through the Mac's accessibility service, then presses its buttons directly. Your model never needs to see a screenshot.</p>
-<dl>
-<div><dt>Its own pointer</dt><dd>It shows where darts is about to act and what it will do. Yours stays where you left it.</dd></div>
-<div><dt>It asks first</dt><dd>Before writing a file, running a command or clicking, unless you turn that off.</dd></div>
-<div><dt>It remembers apps</dt><dd>Steps that worked and menu shortcuts are kept in plain files you can edit.</dd></div>
-<div><dt>Passwords are off limits</dt><dd>It never types into password fields and stays out of password managers.</dd></div>
-</dl></div></section>
-<section class="band" id="start"><div class="in two">
-<div><h2>Bring your own model</h2>
-<p>Set an address and a key. The model has to support tool calls.</p>
-<table><tr><th>Service</th><th>OPENAI_BASE_URL</th></tr>
-<tr><td>OpenAI</td><td>not needed</td></tr>
-<tr><td>OpenRouter</td><td><code>https://openrouter.ai/api/v1</code></td></tr>
-<tr><td>Ollama</td><td><code>http://localhost:11434/v1</code></td></tr>
-<tr><td>LM Studio</td><td><code>http://localhost:1234/v1</code></td></tr>
-<tr><td>vLLM</td><td><code>http://localhost:8000/v1</code></td></tr></table></div>
-<pre>npm install -g @rckstrbhushan/darts
+<section><div class="wrap split">
+<div><h2>Ask for five things, get five agents</h2>
+<p>When parts of a job don't depend on each other, darts runs them side by side. Each agent has a name and a colour, and in Chrome a window of its own.</p>
+<p>You see who is doing what, and Esc stops them all.</p></div>
+<div><div class="log" id="log" tabindex="0" role="region" aria-label="Transcript of a run"></div>
+<p class="note">From a real run on live pages, shortened: 34 seconds once the model was awake. Yours depends on your model and connection.</p></div>
+</div></section>
+<section><div class="wrap">
+<h2>It reads the window, not a picture of it</h2>
+<p style="margin-top:24px">Your Mac already describes most windows for screen readers. darts gives that text to the model, with a number on everything it can use, so the model doesn't need to understand images. For the few apps that describe nothing, it can read the text out of a picture on your Mac.</p>
+<div class="see" id="see">
+<div class="mail"><div data-k="1"><label>To</label>sam@example.com</div><div data-k="2"><label>Subject</label>Friday</div><div data-k="3" class="body">See you at six.</div><span data-k="4">Send</span></div>
+<div class="text" tabindex="0" role="region" aria-label="The same window as text"><div>window "New message"</div><div data-k="1">  <b>[1]</b> text field "To" = "sam@example.com"</div><div data-k="2">  <b>[2]</b> text field "Subject" = "Friday"</div><div data-k="3">  <b>[3]</b> text area "Message" = "See you at six."</div><div data-k="4">  <b>[4]</b> button "Send"</div></div>
+</div>
+<dl class="rules">
+<div><dt>It asks before it acts</dt><dd>Writing a file, running a command, clicking a button: you say yes first. <code>--yolo</code> turns that off.</dd></div>
+<div><dt>Edits can be undone</dt><dd><code>/undo</code> puts back the files its last turn changed. What a command did stays done.</dd></div>
+<div><dt>It learns your apps</dt><dd>Steps that worked and menu shortcuts are kept in plain files you can read and edit.</dd></div>
+<div><dt>It keeps out of passwords</dt><dd>It doesn't type into password fields, and stays out of password managers.</dd></div>
+</dl>
+</div></section>
+<section id="setup"><div class="wrap split">
+<div><h2>Use the model you like</h2>
+<p>Set its address and a key. It has to support tool calls.</p>
+<table><tr><td>OpenAI</td><td>no address needed</td></tr><tr><td>OpenRouter</td><td><code>https://openrouter.ai/api/v1</code></td></tr><tr><td>Ollama</td><td><code>http://localhost:11434/v1</code></td></tr><tr><td>LM Studio</td><td><code>http://localhost:1234/v1</code></td></tr><tr><td>vLLM</td><td><code>http://localhost:8000/v1</code></td></tr></table></div>
+<pre class="code" tabindex="0">npm install -g @rckstrbhushan/darts
+
 export OPENAI_API_KEY=sk-...
+export OPENAI_BASE_URL=...   # not for OpenAI
+export AGENT_MODEL=...
 
 cd your-project
-darts "fix the failing tests"
-
-# or start a conversation
-darts</pre>
+darts "fix the failing tests"</pre>
 </div></section>
-<section class="band" style="padding-top:0"><div class="in two">
-<pre>// plugins/now.js
+<section><div class="wrap split">
+<div><h2>A new tool is one file</h2>
+<p>Put it in your project's <code>plugins</code> folder and the model can use it. The built-in tools are made the same way, so you can <a href="https://github.com/bhushan/darts/tree/main/plugins">read every one</a>. MCP servers work too.</p></div>
+<pre class="code" tabindex="0">// plugins/now.js
 export default {
   name: 'now',
   description: 'Return the current time.',
@@ -96,14 +154,53 @@ export default {
     return { content: new Date().toISOString() };
   },
 };</pre>
-<div><h2>Add a tool in one file</h2>
-<p>Put a JavaScript file in your project's <code>plugins</code> folder and the model can use it. The built-in tools are made the same way, so you can read every one. MCP servers work too.</p>
-<p><a href="https://github.com/bhushan/darts/tree/main/plugins">See the built-in tools</a></p></div>
 </div></section>
 </main>
-<footer><div class="in">Made by Bhushan Gaikwad. Free to use and change under <a href="https://github.com/bhushan/darts/blob/main/LICENSE">MITNC-1.0</a>, which is source-available, not OSI open source. <a href="https://github.com/bhushan/darts/issues">Report a problem</a></div></footer>
+<footer><div class="wrap"><strong>Read it before you run it</strong>
+<p>Made by Bhushan Gaikwad. <a href="https://github.com/bhushan/darts">Read the code</a> or <a href="https://github.com/bhushan/darts/issues">report a problem</a>. Free under <a href="https://github.com/bhushan/darts/blob/main/LICENSE">MITNC-1.0</a>, which is source-available, not OSI open source.</p></div></footer>
 <script>
-{const b=document.getElementById('copy');b.onclick=async()=>{try{await navigator.clipboard.writeText(document.getElementById('cmd').textContent);b.textContent='Copied'}catch{b.textContent='Press cmd+C';getSelection().selectAllChildren(document.getElementById('cmd'))}setTimeout(()=>b.textContent='Copy',1800)}}
+{
+const $=(id)=>document.getElementById(id),still=matchMedia('(prefers-reduced-motion: reduce)');
+// the colours darts gives its agents, in its own order (src/tasks.ts)
+const colors=['#10B981','#F97316','#EC4899','#9B5DE5','#06B6D4','#EAB308','#EF4444','#84CC16','#D946EF','#14B8A6','#B45309','#FB7185','#38BDF8','#A3A3A3','#C084FC','#4D7C0F','#BE123C','#FDBA74','#0F766E','#86EFAC'];
+const whiteText=new Set(['#B45309','#4D7C0F','#BE123C','#0F766E']);
+const fields=[['First name','Asha'],['Last name','Rao'],['Email','asha@example.com'],['Phone','555 0182'],['Birthday','14 May 1990'],['Company','Bluebird'],['Job title','Designer'],['Team','Product'],['Website','example.com'],['Street','221 Maple Lane'],['City','Pune'],['State','Maharashtra'],['Postcode','411001'],['Country','India'],['Colour','Teal'],['Film','Spirited Away'],['Hobby','Watercolour'],['Dream trip','Kyoto'],['Emergency contact','Vikram Rao'],['Message','See you there']];
+const sheet=$('sheet'),grid=$('grid');
+grid.innerHTML=fields.map(([a,b],i)=>`<div class="f on" style="--c:${colors[i]}"><span>${a}</span><i>${b}</i></div>`).join('');
+const cells=[...grid.children];
+const arrow=(c,name)=>{const d=document.createElement('div');d.className='cur';d.setAttribute('aria-hidden','true');d.style.setProperty('--c',c);d.style.setProperty('--t',c==='#4169E1'||whiteText.has(c)?'#fff':'#0c1645');d.innerHTML=`<svg viewBox="0 0 22 31"><path d="M1 1v25.500l6.300-5.500 4.700 11 5.300-2.200-4.700-10.800h8.400z" fill="${c}" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg><b>${name}</b>`;sheet.append(d);return d};
+const cursors=fields.map(([a],i)=>arrow(colors[i],a.split(' ')[0].toLowerCase())),main=arrow('#4169E1','darts');
+const spot=(el,x,y)=>{const a=el.getBoundingClientRect(),b=sheet.getBoundingClientRect();return[a.left-b.left+a.width*x,a.top-b.top+a.height*y]};
+const put=(el,[x,y])=>{el.style.transform=`translate(${x}px,${y}px)`;el.at=[x,y]};
+const small=()=>sheet.clientWidth<640,home=(i)=>spot(cells[i].lastChild,small()?.55:.7,.5),wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+const fly=(el,to,ms,delay=0)=>{const from=el.at;put(el,to);const mid=[(from[0]+to[0])/2,(from[1]+to[1])/2-40];return el.animate([{transform:`translate(${from[0]}px,${from[1]}px)`},{transform:`translate(${mid[0]}px,${mid[1]}px)`,offset:.5},{transform:`translate(${to[0]}px,${to[1]}px)`}],{duration:ms,delay,fill:'backwards',easing:'cubic-bezier(.3,.7,.2,1)'}).finished};
+const rest=()=>{cursors.forEach((c,i)=>put(c,home(i)));put(main,spot($('submit'),.86,.5))};
+let run=0;
+const play=async()=>{
+  const me=++run,button=$('submit'),state=$('state');
+  if(still.matches){rest();return}
+  button.className='';state.textContent='';
+  cells.forEach(c=>{c.classList.remove('on');c.lastChild.textContent=''});
+  const start=spot(sheet.querySelector('.ask span'),small()?.62:1.02,small()?1:.3);
+  [...cursors,main].forEach(c=>{c.getAnimations().forEach(a=>a.cancel());put(c,start)});
+  await wait(350);if(me!==run)return;
+  await Promise.all(cursors.map((c,i)=>fly(c,home(i),850,i*22)));if(me!==run)return;
+  cells.forEach(c=>c.classList.add('on'));
+  for(let n=1;n<=17;n++){fields.forEach(([,v],i)=>{cells[i].lastChild.textContent=v.slice(0,n)});await wait(38);if(me!==run)return}
+  state.textContent='20 of 20 fields checked';await wait(500);if(me!==run)return;
+  await fly(main,spot(button,.86,.5),750);if(me!==run)return;
+  button.className='hit';state.textContent='20 of 20 fields checked, then submitted';
+};
+rest();document.fonts.ready.then(()=>{if(!run)rest()});
+new ResizeObserver(()=>{if(!sheet.getAnimations({subtree:true}).length)rest()}).observe(sheet);
+const seen=new IntersectionObserver((e)=>{if(e[0].isIntersecting){seen.disconnect();play()}},{rootMargin:'0px 0px -6% 0px'});seen.observe(grid);
+$('again').onclick=play;
+$('copy').onclick=async()=>{const b=$('copy');try{await navigator.clipboard.writeText($('cmd').textContent);b.textContent='Copied'}catch{getSelection().selectAllChildren($('cmd'));b.textContent='Selected'}setTimeout(()=>b.textContent='Copy',1800)};
+const cities=[['pune',colors[0]],['oslo',colors[1]],['quito','#ff7fbd'],['hanoi','#bd8cff'],['perth',colors[4]]];
+const who=(i)=>`<b style="--c:${cities[i][1]}">● ${cities[i][0].padEnd(6)}</b>`;
+$('log').innerHTML=['<u>&gt; open the Wikipedia pages of Pune, Oslo, Quito, Hanoi and Perth,</u>','<u>  and give me each city\'s country and population</u>','',...[2,3,1,0,4].map(i=>`${who(i)} open  <s>en.wikipedia.org/wiki/${cities[i][0][0].toUpperCase()+cities[i][0].slice(1)}</s>`),...[2,3,4,0,1].map(i=>`${who(i)} look  <s>${['Country','Country','Country','Population','Perth'][i]}</s>`),'',`${who(0)} India      3,124,458`,`${who(1)} Norway       724,290`,`${who(2)} Ecuador    1,763,275`,`${who(3)} Vietnam    8,855,946`,`${who(4)} Australia  2,384,371`].join('\n');
+const see=$('see');for(const t of ['pointerover','pointerleave','click'])see.addEventListener(t,(e)=>{const k=t==='pointerleave'?null:e.target.closest?.('[data-k]')?.dataset.k;see.querySelectorAll('[data-k]').forEach(x=>x.classList.toggle('lit',x.dataset.k===k))});
+}
 </script>
 </body>
 </html>
