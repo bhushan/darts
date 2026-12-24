@@ -159,7 +159,7 @@ async function main(): Promise<void> {
   }
 
   let clientLoading: ReturnType<typeof createClient> | undefined;
-  const getClient = (): ReturnType<typeof createClient> => (clientLoading ??= createClient(settings));
+  const getClient = (): ReturnType<typeof createClient> => (clientLoading ??= createClient(settings, onWaiting));
   const pluginDir = path.join(settings.cwd, 'plugins');
   const [builtins, repoCode, ownRepo] = await Promise.all([
     loadBuiltins(),
@@ -531,6 +531,16 @@ async function main(): Promise<void> {
     liveRow = track.row;
     drawLive();
   };
+
+  // The model server was asleep: the request goes out again until it answers.
+  let toldWaiting = false;
+  function onWaiting(waiting: boolean): void {
+    const text = 'the model server is starting, please wait (it can take a few minutes)';
+    if (isTTY) {
+      if (liveRow && liveKind === 'thinking') liveText = p.dim(waiting ? text : 'thinking');
+    } else if (waiting && !toldWaiting) outT(`${text}\n`);
+    toldWaiting = waiting;
+  }
 
   const startToolLine = (name: string, args: Record<string, unknown>): void => {
     jump();

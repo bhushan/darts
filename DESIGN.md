@@ -181,6 +181,7 @@ src/
   loop.ts      the agent loop above
   compact.ts   measuring, deduplicating and shrinking the context
   prompt.ts    system prompt, environment, AGENTS.md files
+  server.ts    model server errors with an action, waiting while it starts
   trust.ts     asks before a folder's plugins and MCP servers run
   session.ts   history persistence (.darts/session.json, .darts/sessions/)
   commands.ts  the REPL command list (help text, banner, autocomplete hints)

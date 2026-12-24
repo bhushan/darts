@@ -18,6 +18,7 @@ interface MockToolCall {
 }
 
 interface MockReply {
+  error?: Record<string, string>;
   role: 'assistant';
   content?: string | null;
   tool_calls?: MockToolCall[];
@@ -69,7 +70,7 @@ function startMock(replies: MockReply[], opts: { delayMs?: number } = {}): Promi
         const reply = queue.shift() ?? { role: 'assistant' as const, content: '(script exhausted)' };
         if (reply.status) {
           res.writeHead(reply.status, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ error: { message: 'mock failure' } }));
+          res.end(JSON.stringify({ error: reply.error ?? { message: 'mock failure' } }));
           return;
         }
         res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -908,6 +909,35 @@ describe('cli failure handling', () => {
         server.requests[2].messages.map((m) => m.role),
         ['system', 'user', 'assistant', 'tool', 'user'],
       );
+    } finally {
+      await server.close();
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('says what to do when the spending limit is reached', async () => {
+    const ws = await makeWorkspace();
+    const server = await startMock([{ role: 'assistant', content: null, status: 402, error: { message: 'The limit is used up.', code: 'spend_limit_reached', action: 'Raise it.' } }]);
+    try {
+      const run = await runCli(ws, ['hi'], { env: { OPENAI_BASE_URL: server.url, OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' } });
+      assert.equal(run.code, 1);
+      assert.match(run.stdout, /\[error\] Payment required \(402\): The limit is used up\.\nWhat to do: Raise it\./);
+      assert.equal(server.requests.length, 1);
+    } finally {
+      await server.close();
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('waits for a server that is starting, and says so once', async () => {
+    const ws = await makeWorkspace();
+    const starting = { role: 'assistant' as const, content: null, status: 503, error: { message: 'starting', code: 'model_starting' } };
+    const server = await startMock([starting, starting, { role: 'assistant', content: 'awake now', usage }]);
+    try {
+      const run = await runCli(ws, ['hi'], { env: { OPENAI_BASE_URL: server.url, OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' } });
+      assert.equal(run.code, 0);
+      assert.equal(run.stdout.split('the model server is starting').length, 2, run.stdout);
+      assert.match(run.stdout, /awake now/);
     } finally {
       await server.close();
       await rm(ws, { recursive: true, force: true });

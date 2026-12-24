@@ -10,6 +10,10 @@
 - Works to the standards of the right expert for each task, and answers in a few
   short, plain sentences.
 - Told to leave secrets alone, and to commit, push, publish or deploy only when you ask.
+- Shows a waiting message while a model server starts, then sends your request by
+  itself. Servers ask for it with `503` and the error code `model_starting`.
+- Sign-in, payment and access errors (401, 402, 403) say what to do, and never
+  print a web page.
 - Says which checks it didn't run and which parts it didn't cover.
 
 ## 0.1.0
