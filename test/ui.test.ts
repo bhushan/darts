@@ -105,6 +105,12 @@ describe('buildStatusBar', () => {
     assert.doesNotMatch(buildStatusBar(baseState, p), /↑/);
   });
 
+  it('shows how much of the last prompt came from the cache', () => {
+    const { p } = recordingPalette();
+    assert.match(buildStatusBar({ ...baseState, lastIn: 1000, lastOut: 5, lastCached: 870 }, p), /\(87% cached\)/);
+    assert.doesNotMatch(buildStatusBar({ ...baseState, lastIn: 1000, lastOut: 5, lastCached: 0 }, p), /cached/);
+  });
+
   it('shows the per-turn delta when usage is known', () => {
     const { p } = recordingPalette();
     const bar = buildStatusBar({ ...baseState, lastIn: 1200, lastOut: 45 }, p);

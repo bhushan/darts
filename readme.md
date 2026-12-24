@@ -94,7 +94,7 @@ commands above the input box; they narrow as you type (`/c` → `/clear`).
 | `write_file`  | create or overwrite a file (asks first)          |
 | `edit_file`   | exact-match string replacement (asks first)      |
 | `list_dir`    | list a directory (sorted)                        |
-| `grep`        | regex search, skips `node_modules`, `.git`, `dist` |
+| `grep`        | regex search, skips `node_modules`, `.git`, `dist`, `.darts` |
 | `glob`        | find files by name or path pattern               |
 | `bash`        | run a shell command, captures output (asks first) |
 | `web_search`  | search the web (Exa, free; `EXA_API_KEY` raises limits) |
@@ -102,6 +102,15 @@ commands above the input box; they narrow as you type (`/c` → `/clear`).
 
 Read-only tools (`read_file`, `list_dir`, `grep`, `glob`, `web_search`) run in
 parallel when the model asks for several at once.
+
+Each tool is one file in [`plugins/`](plugins). To add your own, copy
+`plugins/examples/now.js` into a `plugins/` folder in your project.
+
+In a git project, darts adds `.darts/` (its sessions and saved output) to your
+`.gitignore`.
+
+Output too long for the conversation is saved in `.darts/outputs/`
+(deleted after 30 days), where the model can look it up again.
 
 See `DESIGN.md` for the full design and decisions.
 

@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { openOutput, saveOutput } from './outputs.js';
 import type { RunContext, ToolDef, ToolResult } from './types.js';
 
 export interface ToolRegistry {
@@ -57,6 +58,44 @@ function missingArgs(tool: ToolDef, args: Record<string, unknown>): string[] {
   const { required } = tool.parameters;
   if (!Array.isArray(required)) return [];
   return required.filter((key): key is string => typeof key === 'string' && args[key] === undefined);
+}
+
+/** The tools a folder's files export, in file name order. Bad files are skipped with a warning. */
+export async function importPlugins(dir: string): Promise<{ tool: ToolDef; file: string }[]> {
+  const entries = await readdir(dir).catch(() => [] as string[]);
+  const files = entries.filter((e) => PLUGIN_EXTENSIONS.has(path.extname(e))).sort();
+  const loaded = await Promise.allSettled(
+    files.map(async (file) => (await import(pathToFileURL(path.join(dir, file)).href)).default as unknown),
+  );
+  const found: { tool: ToolDef; file: string }[] = [];
+  for (const [i, file] of files.entries()) {
+    const mod = loaded[i];
+    if (mod.status === 'rejected') {
+      console.error(`[darts] skipped ${file}: ${(mod.reason as Error).message}`);
+      continue;
+    }
+    for (const tool of Array.isArray(mod.value) ? mod.value : [mod.value]) {
+      if (isValidTool(tool)) found.push({ tool, file });
+      else console.error(`[darts] skipped ${file}: default export is not a tool`);
+    }
+  }
+  return found;
+}
+
+// The most one result may put in the conversation; the built-in tools stay
+// below it. What is cut is saved whole, or not cut at all.
+const RESULT_MAX_CHARS = 64_000;
+
+async function fitResult(result: ToolResult, cwd: string): Promise<ToolResult> {
+  const { content } = result;
+  if (typeof content !== 'string' || content.length <= RESULT_MAX_CHARS) return result;
+  const file = await saveOutput(cwd, content);
+  if (!file) return result;
+  const half = RESULT_MAX_CHARS / 2 - 200;
+  return {
+    ...result,
+    content: `${content.slice(0, half)}\n... [truncated ${content.length - 2 * half} characters] ...\n${content.slice(-half)}\n[full output saved to ${file}: grep it or read it in parts]`,
+  };
 }
 
 const CANCELLED: ToolResult = {
@@ -116,7 +155,8 @@ export function createRegistry(initial: ToolDef[] = []): ToolRegistry {
     }
 
     try {
-      return await untilAborted(tool.execute(args, ctx), ctx.signal);
+      const toolCtx = { ...ctx, openOutput: () => openOutput(ctx.settings.cwd) };
+      return await fitResult(await untilAborted(tool.execute(args, toolCtx), ctx.signal), ctx.settings.cwd);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       return { content: `error: ${name} failed: ${reason}`, isError: true };
@@ -124,35 +164,9 @@ export function createRegistry(initial: ToolDef[] = []): ToolRegistry {
   };
 
   const loadPlugins = async (dir: string): Promise<ToolDef[]> => {
-    let entries: string[];
-    try {
-      entries = await readdir(dir);
-    } catch {
-      return [];
-    }
-
-    const files = entries.filter((e) => PLUGIN_EXTENSIONS.has(path.extname(e))).sort();
-    const loaded: ToolDef[] = [];
-
-    for (const file of files) {
-      const full = path.join(dir, file);
-      try {
-        const mod: unknown = (await import(pathToFileURL(full).href)).default;
-        const items = Array.isArray(mod) ? mod : [mod];
-        for (const item of items) {
-          if (!isValidTool(item)) {
-            console.error(`[darts] skipped ${file}: default export is not a tool`);
-            continue;
-          }
-          register(item, file);
-          loaded.push(item);
-        }
-      } catch (err) {
-        console.error(`[darts] skipped ${file}: ${(err as Error).message}`);
-      }
-    }
-
-    return loaded;
+    const found = await importPlugins(dir);
+    for (const { tool, file } of found) register(tool, file);
+    return found.map(({ tool }) => tool);
   };
 
   registerAll(initial);

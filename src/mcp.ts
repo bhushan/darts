@@ -352,7 +352,7 @@ class RemoteConnection {
     const preset = this.cfg.clientId
       ? { clientId: this.cfg.clientId, ...(this.clientSecret(null) ? { clientSecret: this.clientSecret(null)! } : {}) }
       : null;
-    const tokens = await browserLogin(meta, this.open, LOGIN_TIMEOUT_MS, preset, this.cfg.callbackPort);
+    const tokens = await oneAtATime(() => browserLogin(meta, this.open, LOGIN_TIMEOUT_MS, preset, this.cfg.callbackPort));
     if (!tokens) throw new Error('sign-in did not complete');
     this.tokens = tokens;
     await writeTokens(this.tokenFile, tokens);
@@ -653,6 +653,15 @@ function expandHeaders(cfg: McpServerConfig): Record<string, string> {
 // resource indicator (RFC 8707) on authorize and token requests.
 
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
+
+// Servers connect in parallel, but the user signs in to one at a time (and
+// two servers may ask for the same callback port).
+let lastLogin: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(login: () => Promise<T>): Promise<T> {
+  const mine = lastLogin.then(login, login);
+  lastLogin = mine.catch(() => {});
+  return mine;
+}
 const AUTH_FETCH_MS = 10_000;
 
 interface TokenSet {
@@ -925,19 +934,16 @@ export async function loadMcpTools(cwd: string, opts: McpOptions = {}): Promise<
   const config = global || local ? { ...global, ...local } : null;
   if (!config) return { tools: [], servers: [], close: async () => {} };
 
-  const tools: ToolDef[] = [];
-  const servers: string[] = [];
-  const conns: Array<{ request(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>; kill(): Promise<void> }> = [];
-
-  for (const [name, cfg] of Object.entries(config)) {
+  type Conn = { request(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>; kill(): Promise<void> };
+  const connect = async (name: string, cfg: McpServerConfig): Promise<{ name: string; conn: Conn; rawTools: McpTool[] } | null> => {
     const remote = typeof cfg?.url === 'string' && cfg.url !== '' ? cfg.url : null;
     if (remote !== null && !isSafeUrl(remote)) {
       log(`mcp "${name}": url must be https (or http on localhost), skipped`);
-      continue;
+      return null;
     }
     if (remote === null && (typeof cfg?.command !== 'string' || !cfg.command)) {
       log(`mcp "${name}": missing command, skipped`);
-      continue;
+      return null;
     }
     log(`mcp ${name}: connecting...`);
     try {
@@ -945,18 +951,21 @@ export async function loadMcpTools(cwd: string, opts: McpOptions = {}): Promise<
         remote !== null
           ? await connectRemote(name, cfg, new URL(remote), connectMs, log, allowAuth, open)
           : await connectServer(name, cfg as McpServerConfig & { command: string }, connectMs, log);
-      conns.push(conn);
-      for (const t of rawTools) tools.push(adaptTool(name, t, conn, callMs));
-      servers.push(name);
       log(`mcp ${name}: ${rawTools.length} tool(s)`);
+      return { name, conn, rawTools };
     } catch (err) {
       log(`mcp ${name}: ${(err as Error).message}`);
+      return null;
     }
-  }
+  };
 
+  // All at once, but listed in config order whoever answers first: the tool
+  // list leads every request, so its order decides whether the cache matches.
+  const connected = (await Promise.all(Object.entries(config).map(([name, cfg]) => connect(name, cfg)))).filter((c) => c !== null);
+  const tools = connected.flatMap(({ name, conn, rawTools }) => rawTools.map((t) => adaptTool(name, t, conn, callMs)));
+  const servers = connected.map((c) => c.name);
   const close = async (): Promise<void> => {
-    for (const conn of conns) await conn.kill();
-    conns.length = 0;
+    await Promise.all(connected.splice(0).map((c) => c.conn.kill()));
   };
 
   return { tools, servers, close };

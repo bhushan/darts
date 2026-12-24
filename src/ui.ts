@@ -55,6 +55,8 @@ export interface StatusBarState {
   sessionTokens: number;
   lastIn?: number;
   lastOut?: number;
+  /** the part of lastIn the provider served from its cache */
+  lastCached?: number;
   messages: number;
 }
 
@@ -86,7 +88,8 @@ export function buildStatusBar(
     p.dim(`${formatTokens(s.sessionTokens)} tok`),
   ];
   if (s.lastIn !== undefined || s.lastOut !== undefined) {
-    parts.push(p.dim(`↑${formatTokens(s.lastIn ?? 0)} ↓${formatTokens(s.lastOut ?? 0)}`));
+    const cached = s.lastIn && s.lastCached ? ` (${Math.round((s.lastCached / s.lastIn) * 100)}% cached)` : '';
+    parts.push(p.dim(`↑${formatTokens(s.lastIn ?? 0)}${cached} ↓${formatTokens(s.lastOut ?? 0)}`));
   }
   parts.push(p.dim(`${s.messages} msg`));
 

@@ -22,7 +22,9 @@ user prompt
 - **Parallel reads:** a run of consecutive calls to tools marked
   `concurrent` (read-only, never asks: `read_file`, `list_dir`, `grep`,
   `glob`, `web_search`) starts all at once. A call that may write or ask
-  splits the run, so it never races the calls around it. Results are still
+  splits the run, so it never races the calls around it. Each call starts as
+  soon as its arguments have arrived, while the reply is still streaming.
+  Results are still
   reported and answered in the model's order.
 - **Errors are recoverable:** a failed tool call returns the error text as the
   tool result; the model sees it and can retry or change approach.
@@ -49,9 +51,9 @@ user prompt
 | `write_file`  | `path`, `content`                           | create or overwrite |
 | `edit_file`   | `path`, `old_string`, `new_string`, `replace_all?` | exact match; ambiguous (N>1, no replace_all) is an error |
 | `list_dir`    | `path`                                      | names + kind, sorted |
-| `grep`        | `pattern`, `path?`, `include?`              | native TS walk + regex; skips `node_modules`, `.git`, `dist` |
+| `grep`        | `pattern`, `path?`, `include?`              | native TS walk + regex; skips `node_modules`, `.git`, `dist`, `.darts`; reads 32 files at a time |
 | `glob`        | `pattern`, `path?`                          | names at any depth, or paths when the pattern has a slash |
-| `bash`        | `command`, `timeout?`                       | own process group, empty stdin; the default 120s timeout kills the whole group; keeps the first and last ~15KB of each stream; background processes holding its output stop when darts exits |
+| `bash`        | `command`, `timeout?`                       | own process group, empty stdin; the default 120s timeout kills the whole group; keeps the first and last ~15KB of each stream, and saves longer output whole; background processes holding its output stop when darts exits |
 | `web_search`  | `query`, `count?`                           | Exa's hosted MCP endpoint; results marked untrusted |
 | `web_fetch`   | `url`, `offset?`                            | HTML to text, 40k chars a call; URLs no search returned ask first |
 
@@ -90,16 +92,21 @@ Flags: `--model`, `--yolo`, `--trust`, `--max-turns`, `--compact-at`, `--fresh`,
 
 ```
 package.json / tsconfig.json / tsconfig.build.json
-plugins/                 drop-in tool files, auto-loaded at startup
+plugins/                 the built-in tools, one file each (shipped with the package)
+  lib/         helpers they share
+  examples/    a plugin to copy
 src/
   config.ts    env + flags -> resolved settings
   types.ts     shared types (ToolDef, ToolResult, RunContext, Settings)
   client.ts    OpenAI adapter (chat.completions with tools, baseURL override)
-  tools.ts     the built-in tool definitions (web tools in web.ts)
+  builtins.ts  loads the package's own plugins/
+  cache.ts     prompt-cache hints per provider
+  gitignore.ts adds .darts/ to the project's .gitignore
+  outputs.ts   long output saved under .darts/outputs/
   checkpoint.ts file copies from before each turn, for /undo
   registry.ts  tool registry: discovery, overrides, gate + dispatch
   loop.ts      the agent loop above
-  compact.ts   summarizing older context
+  compact.ts   measuring, deduplicating and shrinking the context
   prompt.ts    system prompt, environment, AGENTS.md files
   trust.ts     asks before a folder's plugins and MCP servers run
   session.ts   history persistence (.darts/session.json, .darts/sessions/)
@@ -221,21 +228,56 @@ width, not the box's text width, so history recall (↑/↓) on a wrapped line
 can land the cursor off; and the box width is fixed at startup, so a resize
 redraws at the old width until the next prompt.
 
-## Context compaction
+## Context and cache
 
-Before each model call, if the context is estimated (chars/4) at or over
-`compactAt` tokens (default 64k; `--compact-at` or `AGENT_COMPACT_AT`), older
-messages are summarized (`src/compact.ts`). This also happens in the middle of
-a turn. Recent messages up to half the limit stay as they are, and so do the
-current request and the latest tool step. Tool calls are never split from
-their results. The summarizer gets a plain-text transcript with long tool
-output shortened to its start and end.
+**Stable prefix.** Providers reuse the longest unchanged start of a request, so
+darts only appends: the tool list keeps its order (built-ins by file name, MCP
+servers in config order) and is complete before the first turn, and earlier
+messages never change outside compaction. `src/cache.ts` adds
+`prompt_cache_key` (a hash of the folder) on OpenAI and OpenRouter, and
+`cache_control` for Claude models on OpenRouter. Other endpoints get no extra
+fields, since strict servers reject them. The status bar shows the cached share
+of the last turn's prompt.
+
+**Nothing is lost for good.** Long text goes to `.darts/outputs/` (ignored by
+git, readable only by the user, deleted after 30 days) and the conversation
+keeps the path, so the model can grep or read it:
+
+- `bash` output over its budget, up to 50 MB a stream
+- any other result over 64k characters, MCP tools included; if it can't be
+  saved it is kept whole instead
+- whatever compaction removes
+
+**Repeated output** of 1,000 characters or more is stored once. A repeat becomes
+a pointer to the first copy; compaction puts the text back if that copy goes.
+
+**Compaction** (`src/compact.ts`) runs before a model call once the context
+reaches `compactAt` tokens (default 64k; `--compact-at` or `AGENT_COMPACT_AT`),
+also in the middle of a turn. The size is the server's own count of the last
+request plus an estimate (chars/4) of what came after. Recent messages up to
+half the limit stay as they are, and so do the current request and the latest
+tool step. Tool calls are never split from their results. In order:
+
+1. Older tool output is replaced by a note with the path of its saved copy. No
+   model call; done if that frees enough.
+2. Otherwise the model summarizes the older messages. The request is the
+   previous one plus an instruction, with `tool_choice: none`, so the provider's
+   cache covers it. If the server refuses it, a plain-text transcript with
+   shortened tool output is sent instead. The summary names the file holding the
+   full transcript.
 
 If the server says the context is too long, darts compacts once and retries, so
 a model with a smaller window still works. Set the limit below the model's
 window to avoid that failed call. A failed summary falls back to the full
 history and isn't retried in that run. The summary goes inside the one system
 message, because some chat templates reject a second.
+
+## Startup
+
+The prompt appears before the slow parts are done. MCP servers connect in
+parallel in the background and the first turn waits for them (Esc doesn't);
+browser sign-ins still happen one at a time. The `openai` SDK loads after the
+prompt is drawn, and Node's compile cache keeps it compiled between runs.
 
 ## Project instructions
 
@@ -253,6 +295,9 @@ that an MCP command points to are not hashed. Without a terminal nothing is
 loaded unless `--trust` is passed. `--yolo` does not imply trust.
 
 ## Sessions
+
+In a git project darts adds `.darts/` to the repo root's `.gitignore` at startup,
+unless git already ignores it (`src/gitignore.ts`).
 
 The REPL persists history to `.darts/session.json` after every turn. Each run
 starts with a fresh (empty) context — a saved conversation is only loaded
@@ -277,6 +322,9 @@ while `tsconfig.build.json` emits only `src` to `dist`.
 
 ## Plugins
 
+The built-in tools are plugins in the package's own `plugins/` folder, always
+loaded and never asked about. Add yours in your project:
+
 Anything in `plugins/` (cwd) matching `.ts` / `.mts` / `.js` / `.mjs` is
 auto-loaded at startup once the folder is trusted. Each file default-exports a tool, or an array of
 tools; `name`, `description`, and `execute` are required (`parameters` is
@@ -288,4 +336,4 @@ characters are stripped and it is cut to four characters. `.ts` plugins need a T
 runtime (`npm start` runs via tsx); the built `darts` runs plain node, so
 `.js` / `.mjs` is the portable plugin format. Broken plugins (syntax errors,
 invalid exports) are skipped with a warning — the agent still starts.
-See `plugins/example.js`.
+See `plugins/examples/now.js`.

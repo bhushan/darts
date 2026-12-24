@@ -769,6 +769,26 @@ describe('cli mcp', () => {
   });
 });
 
+describe('cli startup', () => {
+  it('shows the prompt and quits without waiting for a server that never answers', async () => {
+    const ws = await makeWorkspace();
+    await writeFile(path.join(ws, 'silent.mjs'), 'process.stdin.resume();');
+    await writeFile(path.join(ws, '.mcp.json'), JSON.stringify({ stuck: { command: process.execPath, args: ['silent.mjs'] } }));
+    try {
+      const started = Date.now();
+      const run = await runCli(ws, ['--trust'], {
+        env: { OPENAI_BASE_URL: 'http://127.0.0.1:1/v1', OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' },
+        stdin: '/exit\n',
+      });
+      assert.equal(run.code, 0);
+      assert.match(run.stdout, /darts ready/);
+      assert.ok(Date.now() - started < 6000, 'the connect timeout is 10s');
+    } finally {
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('cli global mcp', () => {
   it('loads ~/.darts/.mcp.json servers even in an untrusted folder', async () => {
     const ws = await makeWorkspace();

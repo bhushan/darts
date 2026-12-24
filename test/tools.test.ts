@@ -2,9 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { builtinTools, killRunningCommands } from '../src/tools.js';
+import { killRunningCommands } from '../plugins/bash.js';
+import { loadBuiltins } from '../src/builtins.js';
 import { createRegistry } from '../src/registry.js';
 import { makeCtx, withTempDir } from './test-utils.js';
+
+const builtinTools = await loadBuiltins();
 
 const registry = createRegistry(builtinTools);
 
@@ -275,6 +278,27 @@ describe('grep', () => {
     });
   });
 
+  it('skips darts\' own data, and says when something could not be read', async () => {
+    await withTempDir(async (cwd) => {
+      const { ctx } = makeCtx(cwd);
+      await mkdir(path.join(cwd, '.darts'));
+      await writeFile(path.join(cwd, '.darts', 'session.json'), 'needle');
+      await writeFile(path.join(cwd, 'locked.txt'), 'needle', { mode: 0o000 });
+      const res = await registry.run('grep', { pattern: 'needle' }, ctx);
+      assert.equal(res.content, 'no matches for /needle/\n[1 file(s) or folder(s) could not be read]');
+    });
+  });
+
+  it('keeps file order when many files match', async () => {
+    await withTempDir(async (cwd) => {
+      const { ctx } = makeCtx(cwd);
+      const names = Array.from({ length: 100 }, (_, i) => `f${String(i).padStart(3, '0')}.txt`);
+      await Promise.all(names.map((n, i) => writeFile(path.join(cwd, n), 'pad\n'.repeat((100 - i) * 50) + 'needle')));
+      const res = await registry.run('grep', { pattern: 'needle' }, ctx);
+      assert.deepEqual(res.content.split('\n').map((l) => l.split(':')[0]), names);
+    });
+  });
+
   it('skips binary files', async () => {
     await withTempDir(async (cwd) => {
       await writeFile(path.join(cwd, 'bin.dat'), 'needle\u0000rest\n', 'utf8');
@@ -509,6 +533,18 @@ describe('bash process handling', () => {
       assert.ok(Date.now() - start < 1500);
       await new Promise((r) => setTimeout(r, 2200));
       await assert.rejects(() => readFile(path.join(cwd, 'late.txt')), 'the command really stopped');
+    });
+  });
+
+  it('saves the whole of long output to a file', async () => {
+    await withTempDir(async (cwd) => {
+      const { ctx } = makeCtx(cwd);
+      const res = await registry.run('bash', { command: 'seq 1 20000' }, ctx);
+      const file = /saved to (\S+\.txt)/.exec(res.content)![1];
+      const whole = Array.from({ length: 20000 }, (_, i) => `${i + 1}\n`).join('');
+      assert.equal(await readFile(path.join(cwd, file), 'utf8'), whole);
+      const found = await registry.run('grep', { pattern: '^10007$', path: file }, ctx);
+      assert.match(found.content, /:10007:10007$/);
     });
   });
 

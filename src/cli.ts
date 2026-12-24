@@ -6,13 +6,16 @@ import type { SpawnOptions } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
+import nodeModule, { createRequire } from 'node:module';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import { loadSettings } from './config.js';
 import { createClient } from './client.js';
-import { builtinTools, killRunningCommands } from './tools.js';
+import { ignoreDataDir } from './gitignore.js';
+import { isBuiltinDir, loadBuiltins } from './builtins.js';
 import { createRegistry } from './registry.js';
 import { loadMcpTools } from './mcp.js';
+import type { McpLoadResult } from './mcp.js';
+import { messageTokens } from './compact.js';
 import { runAgent } from './loop.js';
 import { buildSystemPrompt, findInstructions } from './prompt.js';
 import { findRepoCode, isTrusted, rememberTrust } from './trust.js';
@@ -52,6 +55,9 @@ import { Checkpoints, undoNote } from './checkpoint.js';
 import { Transcript, LIVE_MARK } from './transcript.js';
 import type { LiveLine } from './transcript.js';
 import type { StatusBarState } from './ui.js';
+
+// Compiled code is kept between runs (Node 22+), so the SDK loads faster.
+nodeModule.enableCompileCache?.();
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json') as { version: string };
@@ -149,11 +155,17 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const client = createClient(settings);
-  const registry = createRegistry(builtinTools);
-  const repoCode = await findRepoCode(settings.cwd);
+  let clientLoading: ReturnType<typeof createClient> | undefined;
+  const getClient = (): ReturnType<typeof createClient> => (clientLoading ??= createClient(settings));
+  const pluginDir = path.join(settings.cwd, 'plugins');
+  const [builtins, repoCode, ownRepo] = await Promise.all([
+    loadBuiltins(),
+    findRepoCode(settings.cwd),
+    isBuiltinDir(pluginDir),
+  ]);
+  const registry = createRegistry(builtins);
   const runRepoCode = repoCode !== null && (await mayRunRepoCode(settings, repoCode));
-  const pluginTools = runRepoCode ? await registry.loadPlugins(path.join(settings.cwd, 'plugins')) : [];
+  const pluginTools = runRepoCode && !ownRepo ? await registry.loadPlugins(pluginDir) : [];
 
   const p = colors;
   const track = new CursorTracker();
@@ -248,16 +260,27 @@ async function main(): Promise<void> {
   // single-shot mode stdin can arrive mid-turn, before any box exists.
   let footerLive = false;
 
-  // MCP servers connect after the clear so their status lines are visible
-  // (a console.error here used to be erased by the screen clear).
+  // MCP servers connect in the background: the prompt is there at once, and
+  // the first turn waits for them, so the tool list never changes after it.
   // ~/.darts/.mcp.json is the user's own and always loads; the folder's
   // .mcp.json only once the folder is trusted.
-  const mcp = await loadMcpTools(settings.cwd, {
-    log: (line) => outT(p.dim(line) + '\n'),
-    globalDir: path.join(os.homedir(), '.darts'),
-    folder: runRepoCode,
-  });
-  registry.registerAll(mcp.tools, 'mcp');
+  let mcp = null as McpLoadResult | null;
+  const connectMcp = async (): Promise<void> => {
+    try {
+      mcp = await loadMcpTools(settings.cwd, {
+        log: notice,
+        globalDir: path.join(os.homedir(), '.darts'),
+        folder: runRepoCode,
+      });
+    } catch (err) {
+      notice(`mcp: ${(err as Error).message}`);
+      return;
+    }
+    registry.registerAll(mcp.tools, 'mcp');
+    if (mcp.servers.length > 0) {
+      notice(`mcp tools: ${mcp.servers.join(', ')} (${mcp.tools.length} tool${mcp.tools.length === 1 ? '' : 's'})`);
+    }
+  };
 
   if (repoCode && !runRepoCode) {
     outT(p.dim(`not loaded, folder not trusted (use --trust): ${repoCode.items.join(', ')}`) + '\n');
@@ -274,13 +297,6 @@ async function main(): Promise<void> {
   }
   if (pluginTools.length > 0) {
     outT(p.dim(`plugins loaded: ${pluginTools.map((t) => t.name).join(', ')}`) + '\n');
-  }
-  if (mcp.servers.length > 0) {
-    outT(
-      p.dim(
-        `mcp tools: ${mcp.servers.join(', ')} (${mcp.tools.length} tool${mcp.tools.length === 1 ? '' : 's'})`,
-      ) + '\n',
-    );
   }
 
   // readline's echo is suppressed: the box redraws rl.line on every
@@ -392,9 +408,7 @@ async function main(): Promise<void> {
     drawFooter();
   });
   process.on('SIGINT', onSigint);
-  // Commands run in their own process groups, so they don't get the
-  // terminal's signals; take them down with us.
-  process.on('exit', killRunningCommands);
+  // exiting also stops the commands the bash tool left running
   process.on('SIGTERM', () => process.exit(143));
   process.on('SIGHUP', () => process.exit(129));
 
@@ -524,6 +538,24 @@ async function main(): Promise<void> {
     if (savedCol > 1) out(`\x1b[${savedCol - 1}C`);
   };
 
+  // A line from the background. It must not land on the live thinking line,
+  // or on the screen while a !command owns the terminal.
+  const heldNotices: string[] = [];
+  function notice(line: string): void {
+    if (shellRunning) {
+      heldNotices.push(line);
+      return;
+    }
+    const wasThinking = liveRow !== 0 && liveKind === 'thinking';
+    if (wasThinking) freezeLiveForDelta();
+    outT(p.dim(line) + '\n');
+    if (wasThinking) startThinking();
+  }
+  const mcpReady = connectMcp();
+  const ignoreReady = ignoreDataDir(settings.cwd).then((added) => {
+    if (added) notice('added .darts/ to .gitignore');
+  });
+
   const endOfStream = (answer: string): void => {
     if (answer.length > 0 && !answer.endsWith('\n')) outT('\n');
   };
@@ -539,9 +571,13 @@ async function main(): Promise<void> {
       startThinking();
       spinnerTimer = setInterval(tickSpinner, 100);
     }
+    const { signal } = active;
     try {
+      // Esc doesn't have to wait for a slow server
+      const aborted = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+      await Promise.race([Promise.all([mcpReady, ignoreReady]), aborted]);
       return await runAgent({
-        client,
+        client: await getClient(),
         settings,
         ctx,
         prompt: text,
@@ -549,7 +585,7 @@ async function main(): Promise<void> {
         history: prior,
         // re-read every turn, so edits to AGENTS.md apply at once
         systemPrompt: buildSystemPrompt(settings.cwd, await findInstructions(settings.cwd)),
-        signal: active.signal,
+        signal,
         onCompact: () => {
           freezeLiveForDelta();
           outT(p.dim('summarizing earlier messages to free up context') + '\n');
@@ -622,8 +658,9 @@ async function main(): Promise<void> {
     if (result.cancelled) outT(`\n${p.red('[cancelled]')}\n`);
     else reportEnd(result);
     if (result.cancelled || result.stopped || result.error !== undefined) process.exitCode = 1;
-    await mcp.close();
+    await mcp?.close();
     rl.close();
+    if (!mcp) process.exit(); // cancelled while servers were still connecting
     return;
   }
 
@@ -694,6 +731,7 @@ async function main(): Promise<void> {
   let sessionTokens = 0;
   let lastIn: number | undefined;
   let lastOut: number | undefined;
+  let lastCached: number | undefined;
   // The active session: '' is the default (.darts/session.json), otherwise a
   // named one under .darts/sessions/. The name is remembered across restarts
   // via .darts/current, but the context always starts empty — /session <name>
@@ -704,11 +742,12 @@ async function main(): Promise<void> {
   const uiState = (): StatusBarState => ({
     model: settings.model,
     yolo: settings.yolo,
-    historyTokens: Math.ceil(JSON.stringify(history).length / 4),
+    historyTokens: messageTokens(history),
     compactAt: settings.compactAt,
     sessionTokens,
     lastIn,
     lastOut,
+    lastCached,
     messages: history.length,
   });
 
@@ -910,6 +949,7 @@ async function main(): Promise<void> {
     outT(p.dim(output === null ? '(output not captured: the model will not see it)' : '(the model can see this output)') + '\n');
     rl.resume();
     footerLive = true;
+    for (const line of heldNotices.splice(0)) notice(line);
     if (resizePending) redrawAll();
     else drawFooter();
     return { code, output };
@@ -917,8 +957,9 @@ async function main(): Promise<void> {
 
   const leaveRepl = async (): Promise<void> => {
     if (regionFlow) out('\x1b[r');
-    await mcp.close();
+    await mcp?.close();
     rl.close();
+    if (!mcp) process.exit(); // don't wait for servers still connecting
   };
 
   footerLive = true;
@@ -926,6 +967,7 @@ async function main(): Promise<void> {
   if (settings.fresh) outT(p.dim('starting fresh session') + '\n');
   else if (currentName !== '') outT(p.dim(`session '${currentName}' (empty)`) + '\n');
   drawFooter();
+  getClient().catch(() => {}); // load the SDK while the user types; a turn reports a failure
 
   for (;;) {
     const line = await ask('');
@@ -1065,6 +1107,7 @@ async function main(): Promise<void> {
       sessionTokens += result.usage.promptTokens + result.usage.completionTokens;
       lastIn = result.usage.promptTokens;
       lastOut = result.usage.completionTokens;
+      lastCached = result.usage.cachedTokens;
     }
     await saveSession(settings.cwd, history, currentName);
     reportEnd(result);

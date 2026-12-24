@@ -21,6 +21,13 @@ export interface ToolResult {
 
 export type ConfirmFn = (action: string, preview: string) => Promise<boolean>;
 
+/** A file for output too long to keep in the conversation. */
+export interface OutputFile {
+  write(chunk: string): void;
+  /** the path relative to cwd, or null if it could not be written */
+  close(): Promise<string | null>;
+}
+
 export interface RunContext {
   settings: Settings;
   confirm: ConfirmFn;
@@ -28,6 +35,8 @@ export interface RunContext {
   signal?: AbortSignal;
   /** called with a file's absolute path right before a tool changes it, for /undo */
   checkpoint?: (file: string) => Promise<void>;
+  /** opens a file under .darts/outputs/ for output too long to return */
+  openOutput?: () => OutputFile;
 }
 
 export interface ToolDef {
