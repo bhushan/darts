@@ -3,15 +3,19 @@
 // shortening the context never loses anything for good.
 
 import { createWriteStream } from 'node:fs';
-import { chmod, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, lstat, readdir, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { linkIn } from './datadir.js';
 import type { OutputFile } from './types.js';
 
 const DIR = path.join('.darts', 'outputs');
 const KEEP_MS = 30 * 24 * 60 * 60_000;
 /** A runaway command must not fill the disk. */
 const STREAM_MAX_CHARS = 50_000_000;
+
+/** the names saveOutput and openOutput give */
+const OURS = /^([0-9a-f]{16}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.txt$/;
 
 const ready = new Map<string, Promise<void>>();
 
@@ -20,14 +24,16 @@ function prepare(cwd: string): Promise<void> {
   let p = ready.get(dir);
   if (!p) {
     p = (async () => {
+      const link = linkIn(cwd, 'outputs', '.gitignore');
+      if (link) throw new Error(`${link} is a link`);
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await chmod(dir, 0o700);
       // command output can hold secrets: keep it out of the user's commits
       await writeFile(path.join(dir, '.gitignore'), '*\n');
       for (const name of await readdir(dir)) {
-        if (!name.endsWith('.txt')) continue;
+        if (!OURS.test(name)) continue;
         const file = path.join(dir, name);
-        if (Date.now() - (await stat(file)).mtimeMs > KEEP_MS) await rm(file, { force: true });
+        if (Date.now() - (await lstat(file)).mtimeMs > KEEP_MS) await rm(file, { force: true });
       }
     })();
     ready.set(dir, p);
@@ -43,6 +49,7 @@ export async function saveOutput(cwd: string, text: string): Promise<string | nu
   const name = `${createHash('sha256').update(text).digest('hex').slice(0, 16)}.txt`;
   try {
     await prepare(cwd);
+    if (linkIn(cwd, 'outputs', name)) return null;
     await writeFile(path.join(cwd, DIR, name), text, { mode: 0o600 });
     return relative(name);
   } catch {

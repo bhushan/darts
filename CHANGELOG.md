@@ -7,6 +7,9 @@
 - A project's `.env` can no longer redirect your messages and API key, or set
   other variables, until you trust the folder. **You will be asked once in your own
   projects that keep them there.** Variables darts doesn't use are ignored.
+- Links inside a project's `.darts` folder are not followed, so a cloned project
+  can't make darts overwrite or delete your files. A question about writing a
+  file says so when the path is a link out of the project.
 - Text from the model can no longer move the cursor or rewrite a question.
 - `computer_use` never acts in terminals or the app darts runs in, shows new lines
   it would type, and asks before it reads an app through an action.

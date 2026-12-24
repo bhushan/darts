@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { leadsOutside } from './datadir.js';
 import { openOutput, saveOutput } from './outputs.js';
 import type { RunContext, ToolDef, ToolResult } from './types.js';
 
@@ -37,14 +38,18 @@ function isValidTool(x: unknown): x is ToolDef {
   );
 }
 
-function summarize(name: string, args: Record<string, unknown>): string {
+function summarize(name: string, args: Record<string, unknown>, cwd: string): string {
+  const file = (): string => {
+    const real = args.path === undefined ? null : leadsOutside(cwd, String(args.path));
+    return `${String(args.path ?? '?')}${real ? ` (a link to ${real}, outside this folder)` : ''}`;
+  };
   switch (name) {
     case 'write_file':
-      return `${String(args.path ?? '?')} (${String(args.content ?? '').length} bytes)`;
+      return `${file()} (${String(args.content ?? '').length} bytes)`;
     case 'edit_file':
       // The diff preview on the tool line carries the detail; the prompt
       // only needs to name the file.
-      return String(args.path ?? '?');
+      return file();
     case 'bash':
       return `$ ${String(args.command ?? '?')}`;
     default:
@@ -150,7 +155,7 @@ export function createRegistry(initial: ToolDef[] = []): ToolRegistry {
     }
 
     if (!tool.autoApprove && !ctx.settings.yolo) {
-      const ok = await ctx.confirm(name, summarize(name, args));
+      const ok = await ctx.confirm(name, summarize(name, args, ctx.settings.cwd));
       if (!ok) return { content: 'user declined this tool call', declined: true };
     }
 

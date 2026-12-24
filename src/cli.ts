@@ -10,6 +10,7 @@ import nodeModule, { createRequire } from 'node:module';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import { getProjectEnv, loadSettings, useProjectEnv } from './config.js';
 import { createClient } from './client.js';
+import { dataLinks } from './datadir.js';
 import { ignoreDataDir } from './gitignore.js';
 import { isBuiltinDir, loadBuiltins } from './builtins.js';
 import { createRegistry } from './registry.js';
@@ -299,6 +300,10 @@ async function main(): Promise<void> {
   if (repoCode && !runRepoCode) {
     outT(p.dim(`not loaded, folder not trusted (use --trust): ${repoCode.items.join(', ')}`) + '\n');
   }
+  const links = dataLinks(settings.cwd);
+  if (links.length > 0) {
+    outT(p.yellow(`${links.join(', ')} came as a link to somewhere else: darts won't use it, so what it holds is not saved`) + '\n');
+  }
   const instructions = await findInstructions(settings.cwd);
   if (instructions.length > 0) {
     const names = instructions.map((f) => {
@@ -367,11 +372,15 @@ async function main(): Promise<void> {
   // Flip confirmations; the status bar shows the new mode right away.
   function toggleYolo(): void {
     settings.yolo = !settings.yolo;
+    // on the live thinking line, the answer would wipe it
+    const wasThinking = liveRow !== 0 && liveKind === 'thinking';
+    if (wasThinking) freezeLiveForDelta();
     outT(
       (settings.yolo
         ? p.yellow('yolo on: file writes and commands run without asking')
         : p.dim('yolo off: darts asks before file writes and commands')) + '\n',
     );
+    if (wasThinking) startThinking();
     if (footerLive) drawFooter();
   }
 

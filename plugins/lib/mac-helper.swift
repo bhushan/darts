@@ -379,6 +379,7 @@ func recognize(_ app: NSRunningApplication) throws -> Reply {
     guard let window = onScreenWindow(pid) else {
         throw Failure(message: "no window of this app is on the current desktop")
     }
+    wake(app, axApp(pid)) // or a browser may not list its pages yet
     if windows(axApp(pid)).compactMap({ page($0) }).contains(where: { isVault(text(attribute($0, kAXURLAttribute))) }) {
         throw Failure(message: "a password manager page is open there, so it is not read")
     }

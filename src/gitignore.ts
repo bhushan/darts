@@ -2,7 +2,7 @@
 // so in a git project it is always ignored.
 
 import { execFile } from 'node:child_process';
-import { appendFile, readFile } from 'node:fs/promises';
+import { appendFile, lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 /** Exit code and output; code is null when git can't be run. */
@@ -22,6 +22,8 @@ export async function ignoreDataDir(cwd: string): Promise<boolean> {
   if (top.code !== 0 || !root) return false;
   const file = path.join(root, '.gitignore');
   try {
+    // a link would lead the change to a file outside the project
+    if ((await lstat(file).catch(() => null))?.isSymbolicLink()) return false;
     const before = await readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) => {
       if (err.code === 'ENOENT') return '';
       throw err;

@@ -143,7 +143,7 @@ const MAIN = { name: '', color: '#4169E1' };
  * @param {{ send: (request: any, signal?: AbortSignal) => Promise<Reply>, sleep: (ms: number) => Promise<unknown>, notes?: ReturnType<typeof import('./app-notes.js').createAppNotes>, starts?: () => number, multiplexed?: boolean }} deps starts: how often the helper was started; multiplexed: darts runs in tmux or screen
  * @returns {ToolDef['execute']}
  */
-export function createComputerUse({ send: sendRaw, sleep, notes: memory, starts = () => 0, multiplexed = Boolean(process.env.TMUX || process.env.STY) }) {
+export function createComputerUse({ send: sendRaw, sleep, notes: memory, starts = () => 0, multiplexed = Boolean(process.env.TMUX || process.env.STY || process.env.ZELLIJ) }) {
   /** apps the user let darts read, for this run */
   const readable = new Set();
   /** @typedef {{ app: App, node: Node, window?: number, start: number }} Found start: which run of the helper numbered it */
@@ -225,7 +225,7 @@ export function createComputerUse({ send: sendRaw, sleep, notes: memory, starts 
     const typable = (raw) => {
       const text = String(raw).replace(/\r\n?|[\u2028\u2029]/g, '\n');
       if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text)) throw new Error('the text contains control characters, which can act as keys. Leave them out.');
-      return { text, shown: text.replace(/\n/g, ' ⏎ ').replace(/\t/g, ' ⇥ ').replace(/ {4,}/g, (s) => ` [${s.length} spaces] `) };
+      return { text, shown: text.replace(/\n/g, ' ⏎ ').replace(/\t/g, ' ⇥ ').replace(/[^\S\n]{4,}/g, (s) => ` [${s.length} spaces] `) };
     };
 
     const findApp = async () => {

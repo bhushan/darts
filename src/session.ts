@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { linkIn } from './datadir.js';
 import { oneLine } from './printable.js';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 
@@ -16,7 +17,11 @@ function currentFile(cwd: string): string {
   return path.join(cwd, '.darts', 'current');
 }
 
+/** Links that came with the project are not followed; cli.ts says so at startup. */
+const linked = (cwd: string, file: string): boolean => linkIn(cwd, path.relative(path.join(cwd, '.darts'), file)) !== null;
+
 export function loadSession(cwd: string, name = ''): ChatCompletionMessageParam[] | null {
+  if (linked(cwd, sessionFile(cwd, name))) return null;
   try {
     const raw = readFileSync(sessionFile(cwd, name), 'utf8');
     const parsed: unknown = JSON.parse(raw);
@@ -32,11 +37,13 @@ export async function saveSession(
   name = '',
 ): Promise<void> {
   const file = sessionFile(cwd, name);
+  if (linked(cwd, file)) return;
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, JSON.stringify(history, null, 2), { encoding: 'utf8', mode: 0o600 });
 }
 
 export async function clearSession(cwd: string, name = ''): Promise<void> {
+  if (linked(cwd, sessionFile(cwd, name))) return;
   try {
     await fs.unlink(sessionFile(cwd, name));
   } catch {
@@ -54,7 +61,7 @@ export function listSessions(cwd: string): SessionInfo[] {
   const result: SessionInfo[] = [{ name: '', messages: loadSession(cwd)?.length ?? 0 }];
   let names: string[] = [];
   try {
-    names = readdirSync(path.join(cwd, '.darts', 'sessions'))
+    if (!linked(cwd, sessionFile(cwd, 'x'))) names = readdirSync(path.join(cwd, '.darts', 'sessions'))
       .filter((f) => f.endsWith('.json'))
       .map((f) => f.slice(0, -'.json'.length))
       .sort();
@@ -68,6 +75,7 @@ export function listSessions(cwd: string): SessionInfo[] {
 }
 
 export function loadCurrent(cwd: string): string {
+  if (linked(cwd, currentFile(cwd))) return '';
   try {
     const name = oneLine(readFileSync(currentFile(cwd), 'utf8').trim());
     // a cloned repo can bring this file along: it must not point anywhere else
@@ -79,6 +87,7 @@ export function loadCurrent(cwd: string): string {
 
 export async function saveCurrent(cwd: string, name: string): Promise<void> {
   const file = currentFile(cwd);
+  if (linked(cwd, file)) return;
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, name, { encoding: 'utf8', mode: 0o600 });
 }

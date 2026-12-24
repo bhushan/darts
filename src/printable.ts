@@ -13,4 +13,4 @@ export const oneLine = (s: string): string => printable(s).replace(/\s+/g, ' ');
 
 /** A question's text: blank space must not push its start off the screen, and added lines must not pass for darts' own. */
 export const question = (s: string): string =>
-  printable(s).replace(/\n\s*\n/g, '\n').replace(/ {20,}/g, (m) => ` [${m.length} spaces] `).trimEnd().replace(/\n/g, '\n  │ ');
+  printable(s).replace(/\n\s*\n/g, '\n').replace(/[^\S\n]{20,}/g, (m) => ` [${m.length} spaces] `).trimEnd().replace(/\n/g, '\n  │ ');
