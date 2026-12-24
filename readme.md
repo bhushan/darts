@@ -133,6 +133,9 @@ royal blue pointer, which shows where it is about to act and what it will do.
   What it reads goes to your model.
 - A form is filled all at once, with a pointer on each field (up to 20), and is
   submitted only after every field has been checked.
+- It remembers how each app works: steps that worked and what the menus offer, one
+  file per app in `~/.darts/apps/`. The next run starts with them. It asks before
+  saving a note; read, edit or delete the files as you like.
 - It never types into password fields and stays out of password managers.
 
 Each tool is one file in [`plugins/`](plugins). To add your own, copy
