@@ -4,6 +4,7 @@ import type { RunContext, Settings, ToolResult } from './types.js';
 import type { ToolRegistry } from './registry.js';
 import { BASE_PROMPT } from './prompt.js';
 import { cacheHints } from './cache.js';
+import { explainError } from './server.js';
 import { ContextMeter, compact, dedupe, isContextOverflow, messageTokens, openConversation, toHistory, toRequest } from './compact.js';
 import type { Conversation } from './compact.js';
 
@@ -200,7 +201,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
       return {
         answer: '',
         history: toHistory(convo),
-        error: err instanceof Error ? err.message : String(err),
+        error: explainError(err),
         usage: usageSeen ? usageTotal : undefined,
       };
     }

@@ -71,6 +71,7 @@ function startToolMock(
   call: { name: string; arguments: string } | null = { name: 'read_file', arguments: '{"path":"hello.txt"}' },
   delay = 0, // ms before each answer ends, to keep a turn running
   think = 0, // ms before each answer starts
+  starting = 0, // requests answered with "still starting" first
 ): Promise<{ url: string; close: () => void; requests: string[] }> {
   const requests: string[] = []; // raw request bodies, newest last
   const sse = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
@@ -81,6 +82,11 @@ function startToolMock(
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       requests.push(body);
+      if (requests.length <= starting) {
+        res.writeHead(503, { 'content-type': 'application/json', 'x-should-retry': 'false' });
+        res.end(JSON.stringify({ error: { message: 'starting', code: 'model_starting' } }));
+        return;
+      }
       const { messages } = JSON.parse(body);
       const last = messages.at(-1);
       // an agent started by run_tasks writes the file its prompt names
@@ -130,11 +136,11 @@ describe('cli screen (tmux)', () => {
       tmux: (...args: string[]) => string,
     ) => Promise<void>,
     columns = 100,
-    opts: { delay?: number; think?: number; runs?: number } = {},
+    opts: { delay?: number; think?: number; runs?: number; starting?: number } = {},
   ): Promise<void> {
     await withTempDir(async (cwd) => {
       await writeFile(path.join(cwd, 'hello.txt'), 'hello world\n');
-      const mock = await startToolMock(call, opts.delay, opts.think);
+      const mock = await startToolMock(call, opts.delay, opts.think, opts.starting);
       // a server of its own: the last one may still be shutting down
       const sock = `darts-test-${process.pid}-${++screens}`;
       const tmux = (...args: string[]) => execFileSync(TMUX!, ['-L', sock, ...args], { encoding: 'utf8' });
@@ -186,6 +192,15 @@ describe('cli screen (tmux)', () => {
       await waitFor(/· confirm ·/);
       await waitFor('ready to assist');
     }, 100, { delay: 4000 });
+  });
+
+  it('asks the user to wait while the model server starts', { skip: !TMUX }, async () => {
+    await onScreen(null, async (keys, waitFor) => {
+      keys('hi');
+      const waiting = await waitFor(/the model server is starting, please wait/);
+      assert.doesNotMatch(waiting, /thinking/);
+      assert.doesNotMatch(await waitFor('ready to assist'), /server is starting/);
+    }, 100, { starting: 1 });
   });
 
   it('/yolo typed while darts is thinking keeps its message', { skip: !TMUX }, async () => {
