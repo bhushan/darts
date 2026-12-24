@@ -4,6 +4,7 @@ import type OpenAI from 'openai';
 import { MAIN_COLOR, TASK_COLORS, TaskColors, createTaskRunner, paint } from '../src/tasks.js';
 import type { TaskEvent } from '../src/tasks.js';
 import { createRegistry } from '../src/registry.js';
+import { NO_ANSWERS } from '../src/prompt.js';
 import type { RunContext, ToolDef } from '../src/types.js';
 import runTasks from '../plugins/run_tasks.js';
 import { makeCtx } from './test-utils.js';
@@ -11,9 +12,10 @@ import { makeCtx } from './test-utils.js';
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 // Every task calls the `probe` tool once, then answers with its own prompt.
-function mockClient(fail = ''): OpenAI {
+function mockClient(fail = '', prompts: string[] = []): OpenAI {
   const create = async (req: { messages: { role: string; content: string }[] }) => {
     const prompt = req.messages.find((m) => m.role === 'user')!.content;
+    prompts.push(prompt);
     if (fail && prompt.startsWith(fail)) throw new Error('model is down');
     const delta = req.messages.some((m) => m.role === 'tool')
       ? { content: `did: ${prompt.split('\n')[0]}` }
@@ -34,13 +36,14 @@ function setup(opts: { fail?: string; probe?: (ctx: RunContext) => Promise<void>
   };
   const { ctx, confirm } = makeCtx('/tmp', { answer: opts.answer });
   const events: TaskEvent[] = [];
+  const prompts: string[] = [];
   let tokens = 0;
   const runner = createTaskRunner({
-    client: mockClient(opts.fail), settings: ctx.settings, registry: createRegistry([probe]), systemPrompt: 'sys',
+    client: mockClient(opts.fail, prompts), settings: ctx.settings, registry: createRegistry([probe]), systemPrompt: 'sys',
     colors: new TaskColors(), onEvent: (e) => events.push(e), onUsage: (u) => { tokens += u.promptTokens + u.completionTokens; },
   });
   const run = (args: Record<string, unknown>, signal?: AbortSignal) => runTasks.execute(args, { ...ctx, signal, runTasks: runner });
-  return { run, seen, events, confirm, ctx, tokens: () => tokens };
+  return { run, seen, events, prompts, confirm, ctx, tokens: () => tokens };
 }
 
 const two = { tasks: [{ name: 'music', prompt: 'play a song' }, { name: 'tests', prompt: 'run the tests' }] };
@@ -55,6 +58,13 @@ describe('run_tasks', () => {
     assert.match(res.content, /## music\ndid: play a song/);
     assert.match(res.content, /## tests\ndid: run the tests/);
     assert.equal(t.tokens(), 60, 'both calls of both tasks are counted');
+  });
+
+  it('tells every task that nobody can answer its questions', async () => {
+    const t = setup();
+    await t.run(two);
+    assert.ok(t.prompts.length > 0);
+    assert.ok(t.prompts.every((p) => p.includes(NO_ANSWERS)));
   });
 
   it('gives each task its own name and colour, never the main agent\'s', async () => {

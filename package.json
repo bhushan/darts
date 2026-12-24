@@ -1,6 +1,6 @@
 {
   "name": "@rckstrbhushan/darts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "A small coding agent for your terminal that can also operate your Mac. Any OpenAI-compatible model, up to 20 agents at once.",
   "license": "LicenseRef-MITNC-1.0",

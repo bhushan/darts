@@ -198,10 +198,15 @@ test/                  one *.test.ts per module + test-utils.ts helpers
   joined by index.
 - **grep implemented natively** — no ripgrep dependency, predictable behavior.
 - **System prompt** (`BASE_PROMPT` in `src/prompt.ts`): look before
-  changing, batch independent reads, page long files, keep going until the
+  changing, batch independent reads, grep big files first, keep going until the
   task is verified, change approach on failure, no destructive commands
-  unless asked, and treat file/command/web text as untrusted data. Then the
-  environment and AGENTS.md files.
+  unless asked, and treat file/command/web text as untrusted data. The model
+  picks the expert role for each task itself, so the prompt stays the same and
+  cached. Code is test-first; secrets stay unread and nothing is
+  published unless asked; answers are a few short, honest sentences. When
+  something is unclear it asks one question at a time; one-off runs and tasks,
+  where nobody can answer, state their assumptions instead (`NO_ANSWERS`).
+  Then the environment and AGENTS.md files.
 
 ## CLI
 

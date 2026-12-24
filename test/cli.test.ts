@@ -248,6 +248,7 @@ describe('cli single-shot', () => {
       assert.match(run.stdout, /Created note\.txt\./);
       assert.equal(await readFile(path.join(ws, 'note.txt'), 'utf8'), 'hello cli\n');
       assert.equal(server.requests.length, 2);
+      assert.match(String(server.requests[0].messages[0].content), /can't answer questions/);
       const toolMsg = server.requests[1].messages.find((m) => m.role === 'tool');
       assert.match(String(toolMsg?.content), /^wrote/);
     } finally {
@@ -466,6 +467,7 @@ describe('cli polish flags', () => {
       });
       assert.equal(run.code, 0);
       assert.match(run.stdout, /starting fresh session/);
+      assert.doesNotMatch(String(server.requests[0].messages[0].content), /can't answer questions/);
       // only system + user reached the model — the old session was ignored
       assert.equal(server.requests[0].messages.length, 2);
     } finally {
