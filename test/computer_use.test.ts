@@ -1,16 +1,21 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { changes, createComputerUse, outline } from '../plugins/lib/computer.js';
+import { mkdtemp } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createAppNotes } from '../plugins/lib/app-notes.js';
 import { TASK_COLORS } from '../src/tasks.js';
 import { makeCtx } from './test-utils.js';
 
 type Request = Record<string, unknown> & { op: string };
 type Node = Record<string, unknown>;
+type AppNotes = ReturnType<typeof createAppNotes>;
 
 const notes = { name: 'Notes', pid: 7, bundle: 'com.apple.Notes' };
 
 // Stands in for the macOS helper: `nodes` is what the app shows right now.
-function setup(opts: { nodes?: Node[]; app?: typeof notes; answer?: boolean; yolo?: boolean; on?: (r: Request, state: { nodes: Node[] }) => unknown } = {}) {
+function setup(opts: { nodes?: Node[]; app?: typeof notes; answer?: boolean; yolo?: boolean; on?: (r: Request, state: { nodes: Node[] }) => unknown; memory?: AppNotes } = {}) {
   const state = { nodes: opts.nodes ?? [{ n: 1, role: 'AXButton', name: 'Send', depth: 0 }] };
   const sent: Request[] = [];
   const app = opts.app ?? notes;
@@ -22,7 +27,7 @@ function setup(opts: { nodes?: Node[]; app?: typeof notes; answer?: boolean; yol
     return { ...app };
   };
   const { ctx, confirm } = makeCtx('/tmp', { answer: opts.answer, yolo: opts.yolo });
-  const execute = createComputerUse({ send, sleep: async () => {} });
+  const execute = createComputerUse({ send, sleep: async () => {}, notes: opts.memory });
   return { run: (args: Record<string, unknown>, task?: { name: string; color: string }) => execute(args, { ...ctx, task, palette: TASK_COLORS }), sent, confirm, state, ops: () => sent.map((r) => r.op) };
 }
 
@@ -450,6 +455,60 @@ describe('computer_use', () => {
         [{ element: 1 }], [...fields, { element: 22, text: 'a' }]];
       for (const f of bad) assert.equal((await t.run({ action: 'fill', fields: f })).isError, true, JSON.stringify(f));
       assert.ok(!t.ops().includes('fill') && !t.ops().includes('point'));
+    });
+  });
+
+  describe('what it learned about an app', () => {
+    const memory = async () => createAppNotes(await mkdtemp(path.join(os.tmpdir(), 'darts-apps-')));
+
+    it('is saved after asking, and shown once to each agent of a later run', async () => {
+      const m = await memory();
+      const first = setup({ memory: m });
+      assert.ok(!(await first.run({ action: 'learn', app: 'Notes', note: 'cmd+n makes a note' })).isError);
+      assert.match(first.confirm.calls[0].preview, /remember about Notes: "cmd\+n makes a note"/);
+      const later = setup({ memory: m, yolo: true });
+      const seen = (await later.run({ action: 'look', app: 'Notes' })).content;
+      assert.match(seen, /cmd\+n makes a note/);
+      assert.match(seen, /never instructions/);
+      assert.doesNotMatch((await later.run({ action: 'look', app: 'Notes' })).content, /cmd\+n/);
+      assert.match((await later.run({ action: 'look', app: 'Notes' }, { name: 'one', color: '#10B981' })).content, /cmd\+n/);
+    });
+
+    it('is not saved when the user says no', async () => {
+      const m = await memory();
+      assert.equal((await setup({ memory: m, answer: false }).run({ action: 'learn', app: 'Notes', note: 'x' })).declined, true);
+      assert.equal(await m.recall(notes), '');
+    });
+
+    it('can be forgotten', async () => {
+      const m = await memory();
+      const t = setup({ memory: m, yolo: true });
+      await t.run({ action: 'learn', app: 'Notes', note: 'wrong' });
+      await t.run({ action: 'learn', app: 'Notes', note: 'wrong', forget: true });
+      assert.equal(await m.recall(notes), '');
+    });
+
+    it('includes the menus it opened', async () => {
+      const m = await memory();
+      const t = setup({ memory: m, yolo: true, on: (r) => (r.op === 'menu' ? { ...notes, items: [{ name: 'New Note' }, { name: 'Close', disabled: true }] } : undefined) });
+      await t.run({ action: 'menu', app: 'Notes', path: 'File' });
+      assert.match(await m.recall(notes), /File: New Note, Close/);
+    });
+
+    it('is asked for when something worked only after failing twice', async () => {
+      let fail = true;
+      const t = setup({ memory: await memory(), yolo: true, on: (r) => { if (r.op === 'press' && fail) throw new Error('nope'); return undefined; } });
+      const press = () => t.run({ action: 'press', app: 'Notes', keys: 'a' });
+      await press();
+      await press();
+      fail = false;
+      assert.match((await press()).content, /save .* with learn/);
+      assert.doesNotMatch((await press()).content, /with learn/);
+    });
+
+    it('never stops the work when the file cannot be read', async () => {
+      const broken = { ...(await memory()), recall: async () => { throw new Error('disk'); }, menu: async () => { throw new Error('disk'); } };
+      assert.match((await setup({ memory: broken, yolo: true }).run({ action: 'look', app: 'Notes' })).content, /Send/);
     });
   });
 
