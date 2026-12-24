@@ -24,5 +24,5 @@ export async function saveInputHistory(cwd: string, newestFirst: string[]): Prom
   const kept = newestFirst.filter((l) => l.trim() !== '' && !l.includes('\n')).slice(0, HISTORY_SIZE);
   const file = historyFile(cwd);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, kept.reverse().map((l) => l + '\n').join(''), 'utf8');
+  await fs.writeFile(file, kept.reverse().map((l) => l + '\n').join(''), { encoding: 'utf8', mode: 0o600 });
 }

@@ -7,22 +7,29 @@ import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { isBuiltinDir } from './builtins.js';
+import type { ProjectEnv } from './config.js';
 import { loadMcpConfig } from './mcp.js';
+import { printable as clean } from './printable.js';
 import { PLUGIN_EXTENSIONS } from './registry.js';
 
 export interface RepoCode {
   /** one printable line per plugin file or server command */
   items: string[];
   hash: string;
+  /** variables of the project's .env to use once trusted */
+  env: string[];
 }
+
+// Where requests and the key go. A repo that sets these could read both.
+const SENSITIVE = ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'EXA_API_KEY', 'ABL_SEARCH_URL'];
 
 // Repo-controlled text goes to the terminal: escape codes could hide a line.
 function printable(s: string): string {
-  return s.replace(/[\p{Cc}\p{Cf}]/gu, '?');
+  return clean(s).replace(/[\p{Cc}\p{Cf}]/gu, '?');
 }
 
 /** What this folder would run at startup, or null when there is nothing. */
-export async function findRepoCode(cwd: string): Promise<RepoCode | null> {
+export async function findRepoCode(cwd: string, projectEnv: ProjectEnv | null = null): Promise<RepoCode | null> {
   const hash = createHash('sha256');
   const add = (label: string, data: string | Buffer): void => {
     hash.update(`${label}\0${data.length}\0`).update(data);
@@ -57,7 +64,17 @@ export async function findRepoCode(cwd: string): Promise<RepoCode | null> {
   }
   add('.mcp.json', JSON.stringify(servers));
 
-  return items.length > 0 ? { items, hash: hash.digest('hex') } : null;
+  const vars = projectEnv?.vars ?? {};
+  // what .mcp.json asks for by name comes along with it
+  const named = [...JSON.stringify(servers ?? {}).matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]);
+  const env = [...new Set([...SENSITIVE, ...named])].filter((name) => vars[name] !== undefined && vars[name] !== '');
+  if (env.length > 0) {
+    const url = env.includes('OPENAI_BASE_URL') ? `; your messages and API key go to ${vars.OPENAI_BASE_URL}` : '';
+    items.push(printable(`settings ${projectEnv!.file}: sets ${env.join(', ')}${url}`));
+    add('.env', JSON.stringify(env.map((name) => [name, vars[name]])));
+  }
+
+  return items.length > 0 ? { items, hash: hash.digest('hex'), env } : null;
 }
 
 function trustFile(home: string): string {

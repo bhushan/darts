@@ -1,3 +1,5 @@
+import { printable } from './printable.js';
+
 const isTty = Boolean(process.stdout.isTTY);
 const noColor = Boolean(process.env.NO_COLOR) || !isTty;
 
@@ -113,6 +115,10 @@ export function userBubble(text: string, p: Palette = colors): string {
 }
 
 export function toolBrief(name: string, args: Record<string, unknown>): string {
+  return printable(rawBrief(name, args)).replace(/\s+/g, ' ');
+}
+
+function rawBrief(name: string, args: Record<string, unknown>): string {
   const clipAt = 60;
   const clip = (s: string): string => (s.length > clipAt ? s.slice(0, clipAt) + '…' : s);
   switch (name) {

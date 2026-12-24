@@ -166,8 +166,22 @@ func findApp(_ query: String) throws -> NSRunningApplication {
 
 func describe(_ app: NSRunningApplication) -> Reply {
     ["name": app.localizedName ?? app.bundleIdentifier ?? "?", "pid": Int(app.processIdentifier),
-     "bundle": app.bundleIdentifier ?? "", "active": app.isActive]
+     "bundle": app.bundleIdentifier ?? "", "active": app.isActive, "host": hosts.contains(app.processIdentifier)]
 }
+
+/// The processes darts runs in: its terminal or editor is one of them.
+let hosts: Set<pid_t> = {
+    var found: Set<pid_t> = []
+    var pid = getppid()
+    while pid > 1, found.insert(pid).inserted {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { break }
+        pid = info.kp_eproc.e_ppid
+    }
+    return found
+}()
 
 func axApp(_ pid: pid_t) -> AXUIElement {
     let el = AXUIElementCreateApplication(pid)
@@ -215,7 +229,7 @@ func isChromium(_ app: URL?) -> Bool {
 /// The window a request is limited to, if any.
 func ownWindow(_ request: Reply) throws -> AXUIElement? {
     guard let n = request["window"] as? Int else { return nil }
-    guard case .element(let el, _)? = targets[n]?.target, attribute(el, kAXRoleAttribute) != nil else {
+    guard case .element(let el, _)? = targets[n]?.target, text(attribute(el, kAXRoleAttribute)) == kAXWindowRole else {
         throw Failure(message: "window-closed")
     }
     return el
@@ -257,6 +271,11 @@ func sleepAgain() {
 
 // MARK: - Reading
 
+/// Password managers inside a browser. Extension pages count: many are one.
+func isVault(_ url: String) -> Bool {
+    url.range(of: "^(chrome|edge|brave|vivaldi|opera)://(password-manager|settings/passwords)|^(chrome|moz|safari-web)-extension://|^https://([a-z0-9-]+\\.)*(1password\\.(com|ca|eu)|bitwarden\\.(com|eu)|lastpass\\.com|dashlane\\.com|passwords\\.google\\.com|keepersecurity\\.(com|eu)|nordpass\\.com|pass\\.proton\\.me|roboform\\.com)([:/]|$)", options: [.regularExpression, .caseInsensitive]) != nil
+}
+
 func tree(_ app: NSRunningApplication, only: AXUIElement?) throws -> Reply {
     let pid = app.processIdentifier
     let root = axApp(pid)
@@ -271,6 +290,10 @@ func tree(_ app: NSRunningApplication, only: AXUIElement?) throws -> Reply {
         guard depth < 60, let i = info(el) else { return }
         seen += 1
         let web = web || i.role == "AXWebArea"
+        if i.role == "AXWebArea", isVault(text(attribute(el, kAXURLAttribute))) {
+            nodes.append(["role": "AXStaticText", "depth": depth, "name": "[a password manager page: not shown]"])
+            return
+        }
         if ["AXScrollBar", "AXSplitter", "AXMenuBar", "AXGrowArea"].contains(i.role) { return }
         let isText = i.role == "AXStaticText"
         let label = isText && i.name.isEmpty ? i.value : i.name
@@ -322,13 +345,9 @@ func onScreenWindow(_ pid: pid_t, at point: CGPoint? = nil) -> WindowPicture? {
 }
 
 /// Text recognized in a picture of the app's front window, for apps that draw
-/// their own interface. The picture never leaves this process.
-func recognize(_ app: NSRunningApplication) throws -> Reply {
+/// their own interface. The picture stays on this Mac and is deleted at once.
+func readPicture(_ window: WindowPicture) throws -> [(text: String, rect: CGRect)] {
     guard CGPreflightScreenCaptureAccess() else { throw Failure(message: "no-screen-permission") }
-    let pid = app.processIdentifier
-    guard let window = onScreenWindow(pid) else {
-        throw Failure(message: "no window of this app is on the current desktop")
-    }
     let file = NSTemporaryDirectory() + "darts-\(UUID().uuidString).png"
     defer { try? FileManager.default.removeItem(atPath: file) }
     let shot = Process()
@@ -336,21 +355,33 @@ func recognize(_ app: NSRunningApplication) throws -> Reply {
     shot.arguments = ["-x", "-o", "-l", String(window.id), file]
     try shot.run()
     shot.waitUntilExit()
-    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil),
+    let data = try? Data(contentsOf: URL(fileURLWithPath: file))
+    try? FileManager.default.removeItem(atPath: file)
+    guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
         let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
     else { throw Failure(message: "could not take a picture of the window") }
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     try VNImageRequestHandler(cgImage: image).perform([request])
-    let nodes = (request.results ?? []).compactMap { found -> Reply? in
+    return (request.results ?? []).compactMap { found in
         guard let best = found.topCandidates(1).first else { return nil }
         let b = found.boundingBox
         let rect = CGRect(x: window.bounds.minX + b.minX * window.bounds.width,
                           y: window.bounds.minY + (1 - b.maxY) * window.bounds.height,
                           width: b.width * window.bounds.width, height: b.height * window.bounds.height)
+        return (best.string, rect)
+    }
+}
+
+func recognize(_ app: NSRunningApplication) throws -> Reply {
+    let pid = app.processIdentifier
+    guard let window = onScreenWindow(pid) else {
+        throw Failure(message: "no window of this app is on the current desktop")
+    }
+    let nodes = try readPicture(window).map { found -> Reply in
         lastNumber += 1
-        targets[lastNumber] = (pid, .spot(rect, window: window.id, bounds: window.bounds))
-        return ["n": lastNumber, "role": "text on screen", "name": best.string, "depth": 0]
+        targets[lastNumber] = (pid, .spot(found.rect, window: window.id, bounds: window.bounds))
+        return ["n": lastNumber, "role": "text on screen", "name": found.text, "depth": 0]
     }
     var reply = describe(app)
     reply["nodes"] = nodes
@@ -452,6 +483,11 @@ func shortcutItem(_ pid: pid_t, _ key: String, _ modifiers: [String]) -> AXUIEle
 /// menu item they stand for.
 func shortcut(_ app: NSRunningApplication, _ key: String, _ modifiers: [String]) throws {
     let pid = app.processIdentifier
+    // a password field takes keys like any other: type and fill refuse it, so must this
+    if key.count == 1 || key == "space", modifiers.allSatisfy({ $0 == "shift" || $0 == "alt" }) || key == "v",
+        let focused = elementAttribute(axApp(pid), kAXFocusedUIElementAttribute), info(focused, children: false)?.secure == true {
+        throw Failure(message: "the focus is in a password field; ask the user to type it")
+    }
     guard !app.isActive, modifiers.contains("cmd"), let item = shortcutItem(pid, key, modifiers) else {
         return try press(pid, key, modifiers)
     }
@@ -462,9 +498,10 @@ func shortcut(_ app: NSRunningApplication, _ key: String, _ modifiers: [String])
     guard err == .success || err == .cannotComplete else { throw Failure(message: "the shortcut did nothing") }
 }
 
+/// Only for text without new lines, unless Return was approved: here each one is a Return.
 func typeKeys(_ pid: pid_t, _ string: String) throws {
     for character in string {
-        if character == "\n" { try press(pid, "return", []); continue }
+        if character.isNewline { try press(pid, "return", []); continue }
         let units = Array(String(character).utf16)
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
@@ -485,6 +522,7 @@ func resolve(_ request: Reply) throws -> (pid: pid_t, target: Target) {
     guard let n = request["n"] as? Int, let found = targets[n] else {
         throw Failure(message: "no such element; look again")
     }
+    if let pid = request["pid"] as? Int, pid != Int(found.pid) { throw Failure(message: "that element belongs to another app; look again") }
     switch found.target {
     case .element(let el, _):
         guard let now = info(el, children: false) else { throw Failure(message: "that element is gone; look again") }
@@ -509,6 +547,10 @@ func click(_ request: Reply) throws -> Reply {
     let clicks = request["double"] as? Bool == true ? 2 : 1
     switch target {
     case .spot(let rect, _, _):
+        // the picture is old by now: the same words must still be there
+        guard let window = onScreenWindow(pid), try readPicture(window).contains(where: {
+            $0.text == request["name"] as? String && $0.rect.contains(center(rect))
+        }) else { throw Failure(message: "the text there changed; look again") }
         try mouse(pid, at: center(rect), right: right, clicks: clicks)
         return ["via": "pointer event"]
     case .element(let el, _):
@@ -600,6 +642,12 @@ func insert(_ request: Reply) throws -> Bool {
             }
         }
     }
+    let keysAllowed = request["submit"] as? Bool == true || !string.contains(where: \.isNewline)
+    if !keysAllowed {
+        // typing would press Return, which can send a message half written
+        if web, set(el, kAXValueAttribute, (replace ? string : old + string) as CFString), waitFor(0.5, landed) { return true }
+        throw Failure(message: "in this field a new line would press Return, so nothing was typed. Type one line, or use submit if Return is wanted")
+    }
     let app = axApp(pid)
     if let window = elementAttribute(el, kAXWindowAttribute) { try makeMain(window, pid) }
     guard focus(el, app) else { throw Failure(message: "could not focus that field, so nothing was typed; click it first") }
@@ -688,7 +736,7 @@ func scroll(_ request: Reply) throws -> Reply {
             }
         }
     }
-    let times = max(1, Int(abs(pages).rounded()))
+    let times = max(1, Int(min(50, abs(pages)).rounded()))
     if !web, let area = area ?? scrollArea(in: window), let bar = elementAttribute(area, kAXVerticalScrollBarAttribute) {
         let before = attribute(bar, kAXValueAttribute) as? Double ?? 0
         // The bar's own page buttons: the area's AXScrollDownByPage goes up
@@ -760,6 +808,7 @@ func menu(_ request: Reply) throws -> Reply {
     var reply = describe(app)
     let below = items(at)
     if !below.isEmpty {
+        if !(request["path"] as? [String] ?? []).isEmpty { reply["title"] = title(at) }
         reply["items"] = below.map { ["name": title($0), "keys": shortcutOf($0), "disabled": !(attribute($0, kAXEnabledAttribute) as? Bool ?? true)] as Reply }
             .filter { !($0["name"] as! String).isEmpty }
         return reply

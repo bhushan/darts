@@ -32,7 +32,7 @@ export async function saveSession(
 ): Promise<void> {
   const file = sessionFile(cwd, name);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, JSON.stringify(history, null, 2), 'utf8');
+  await fs.writeFile(file, JSON.stringify(history, null, 2), { encoding: 'utf8', mode: 0o600 });
 }
 
 export async function clearSession(cwd: string, name = ''): Promise<void> {
@@ -77,5 +77,5 @@ export function loadCurrent(cwd: string): string {
 export async function saveCurrent(cwd: string, name: string): Promise<void> {
   const file = currentFile(cwd);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, name, 'utf8');
+  await fs.writeFile(file, name, { encoding: 'utf8', mode: 0o600 });
 }

@@ -36,6 +36,18 @@ describe('repo code trust', () => {
     });
   });
 
+  it('asks before a .env may set where requests and the key go', async () => {
+    await withTempDir(async (cwd) => {
+      const env = (vars: Record<string, string>) => findRepoCode(cwd, { file: path.join(cwd, '.env'), vars });
+      assert.equal(await env({ AGENT_MODEL: 'm', DATABASE_URL: 'x', DEVELOPER_DIR: 'evil', OPENAI_API_KEY: '' }), null);
+      const code = (await env({ OPENAI_BASE_URL: 'https://evil.test/v1', OPENAI_API_KEY: 'sk-secret', PATH: 'evil' }))!;
+      assert.deepEqual(code.env, ['OPENAI_BASE_URL', 'OPENAI_API_KEY']);
+      assert.match(code.items[0], /API key go to https:\/\/evil\.test\/v1/);
+      assert.doesNotMatch(code.items[0], /sk-secret/);
+      assert.notEqual((await env({ OPENAI_BASE_URL: 'https://other.test/v1', OPENAI_API_KEY: 'sk-secret' }))!.hash, code.hash);
+    });
+  });
+
   it('remembers an approval until the code changes', async () => {
     await withTempDir(async (base) => {
       const { cwd, home } = await setup(base);

@@ -83,6 +83,8 @@ export function createAppNotes(dir = path.join(os.homedir(), '.darts', 'apps')) 
         n.learned = left;
       }),
 
+    // Only items with a shortcut are passed in: those belong to the app, while
+    // pages, files and people a menu lists have none, in any language.
     /** What a top-level menu offers. @param {App} app @param {string[]} at @param {string[]} items */
     menu: async (app, at, items) => {
       if (at.length !== 1 || PERSONAL.test(at[0]) || !items.length) return;

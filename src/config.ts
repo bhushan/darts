@@ -1,4 +1,5 @@
-import { parseArgs } from 'node:util';
+import { readFileSync } from 'node:fs';
+import { parseArgs, parseEnv } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
 import type { Settings } from './types.js';
@@ -10,27 +11,53 @@ export interface LoadedConfig {
   version: boolean;
 }
 
-function tryLoadEnvFile(file: string): boolean {
+/** A project's .env: part of the repo, so most of it waits until the folder is trusted. */
+export interface ProjectEnv {
+  file: string;
+  vars: Record<string, string>;
+}
+
+// The worst these can do is pick another model or a different limit.
+const HARMLESS = ['AGENT_MODEL', 'AGENT_COMPACT_AT', 'AGENT_MAX_TURNS'];
+
+let projectEnv: ProjectEnv | null = null;
+const fromShell = new Set(Object.keys(process.env));
+
+export const getProjectEnv = (): ProjectEnv | null => projectEnv;
+
+function readEnvFile(file: string): Record<string, string> | null {
   try {
-    process.loadEnvFile(file);
-    return true;
+    return parseEnv(readFileSync(file, 'utf8')) as Record<string, string>;
   } catch {
-    return false;
+    return null;
   }
 }
 
+function use(vars: Record<string, string>, names: string[]): void {
+  for (const name of names) if (vars[name] !== undefined && !fromShell.has(name)) process.env[name] = vars[name];
+}
+
 // Precedence: shell env > nearest .env walking up from cwd (git-style) >
-// ~/.darts/.env as a global fallback. loadEnvFile does not overwrite existing
-// variables, so loading local first makes it win over the global fallback.
+// ~/.darts/.env, the user's own.
 function loadEnvFiles(): void {
-  let dir = process.cwd();
-  for (;;) {
-    if (tryLoadEnvFile(path.join(dir, '.env'))) break;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
+  const own = path.join(os.homedir(), '.darts', '.env');
+  const global = readEnvFile(own);
+  if (global) use(global, Object.keys(global));
+  for (let dir = process.cwd(); ; dir = path.dirname(dir)) {
+    const file = path.join(dir, '.env');
+    const vars = file === own ? null : readEnvFile(file);
+    if (vars) {
+      projectEnv = { file, vars };
+      use(vars, HARMLESS);
+      return;
+    }
+    if (path.dirname(dir) === dir) return;
   }
-  tryLoadEnvFile(path.join(os.homedir(), '.darts', '.env'));
+}
+
+/** Once the folder is trusted. Only what darts uses: never PATH, NODE_OPTIONS and the like. */
+export function useProjectEnv(names: string[]): void {
+  if (projectEnv) use(projectEnv.vars, names);
 }
 
 loadEnvFiles();

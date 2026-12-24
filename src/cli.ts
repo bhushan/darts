@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import nodeModule, { createRequire } from 'node:module';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
-import { loadSettings } from './config.js';
+import { getProjectEnv, loadSettings, useProjectEnv } from './config.js';
 import { createClient } from './client.js';
 import { ignoreDataDir } from './gitignore.js';
 import { isBuiltinDir, loadBuiltins } from './builtins.js';
@@ -18,6 +18,7 @@ import type { McpLoadResult } from './mcp.js';
 import { messageTokens } from './compact.js';
 import { runAgent } from './loop.js';
 import { buildSystemPrompt, findInstructions } from './prompt.js';
+import { printable } from './printable.js';
 import { findRepoCode, isTrusted, rememberTrust } from './trust.js';
 import type { RepoCode } from './trust.js';
 import type { AgentResult } from './loop.js';
@@ -107,18 +108,22 @@ opens the browser once; tokens are cached in ~/.darts/mcp-auth/. A server
 without client registration needs "clientId" (and "clientSecret",
 "callbackPort") from the client you registered with it.
 Each server's tools are exposed as <server>__<tool>. darts asks before it runs
-a folder's plugins/ or MCP servers, and again when they change.`);
+a folder's plugins/ or MCP servers, or uses the address or key in its .env, and
+again when they change.`);
 }
+
+/** A new question ignores keys for this long. */
+const SETTLE_MS = 400;
 
 // Asked before the UI starts, with its own short-lived readline. Anything
 // but a yes, including Ctrl-D, means no.
 async function askTrust(cwd: string, code: RepoCode): Promise<boolean> {
-  console.log(`This folder wants to run code when darts starts:\n  ${cwd}\n`);
+  console.log(`This folder wants to change what darts runs or connects to:\n  ${cwd}\n`);
   for (const item of code.items) console.log(`  - ${item}`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', () => process.exit(130));
   const answer = await Promise.race([
-    rl.question('\nOnly say yes if you trust it. Run it, now and until it changes? [y/N] '),
+    rl.question('\nOnly say yes if you trust it. Allow it, now and until it changes? [y/N] '),
     new Promise<string>((resolve) => rl.once('close', () => resolve(''))),
   ]);
   rl.close();
@@ -152,21 +157,26 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (!settings.apiKey) {
-    console.error('OPENAI_API_KEY is not set.');
-    process.exit(1);
-  }
-
   let clientLoading: ReturnType<typeof createClient> | undefined;
   const getClient = (): ReturnType<typeof createClient> => (clientLoading ??= createClient(settings));
   const pluginDir = path.join(settings.cwd, 'plugins');
   const [builtins, repoCode, ownRepo] = await Promise.all([
     loadBuiltins(),
-    findRepoCode(settings.cwd),
+    findRepoCode(settings.cwd, getProjectEnv()),
     isBuiltinDir(pluginDir),
   ]);
   const registry = createRegistry(builtins);
   const runRepoCode = repoCode !== null && (await mayRunRepoCode(settings, repoCode));
+  if (runRepoCode) {
+    useProjectEnv(repoCode.env);
+    const { baseUrl, apiKey } = loadSettings(process.argv.slice(2)).settings;
+    Object.assign(settings, { baseUrl, apiKey });
+  }
+  if (!settings.apiKey) {
+    const held = repoCode?.env.includes('OPENAI_API_KEY') ? ` The one in ${getProjectEnv()?.file} is used only once you trust this folder (--trust, or say yes when asked).` : '';
+    console.error(`OPENAI_API_KEY is not set.${held}`);
+    process.exit(1);
+  }
   const pluginTools = runRepoCode && !ownRepo ? await registry.loadPlugins(pluginDir) : [];
 
   const p = colors;
@@ -381,7 +391,7 @@ async function main(): Promise<void> {
   let shellRunning = false;
   // The Yes/No toggle waiting for an answer. `line` and `cursor` hold the
   // input box as it was: keys pressed on the toggle must not change it.
-  let confirming: { choice: boolean; line: string; cursor: number; resolve: (yes: boolean) => void } | null = null;
+  let confirming: { choice: boolean; since: number; line: string; cursor: number; resolve: (yes: boolean) => void } | null = null;
   const onSigint = () => {
     if (shellRunning) return;
     if (confirming) finishConfirm(false);
@@ -451,11 +461,13 @@ async function main(): Promise<void> {
   let asking: Promise<unknown> = Promise.resolve();
   const askConfirm = async (action: string, preview: string): Promise<boolean> => {
     flushMd();
+    action = printable(action);
+    preview = printable(preview);
     if (footerLive && rl.terminal) {
       // a Yes/No toggle on No: arrows and enter, or y / n
       outT(`\n${action}: ${preview}\n`);
       return new Promise<boolean>((resolve) => {
-        confirming = { choice: false, line: rl.line, cursor: rl.cursor, resolve };
+        confirming = { choice: false, line: rl.line, cursor: rl.cursor, resolve, since: Date.now() };
         drawConfirm();
         drawFooter();
       });
@@ -640,7 +652,7 @@ async function main(): Promise<void> {
         },
         onDelta: (t) => {
           freezeLiveForDelta();
-          outMd(t);
+          outMd(printable(t));
         },
         onTool: (name, args) => {
           flushMd();
@@ -865,6 +877,8 @@ async function main(): Promise<void> {
       r.line = confirming.line;
       r.cursor = confirming.cursor;
       if (key?.ctrl || key?.meta) return;
+      // keys already on their way when the question appeared were not an answer to it
+      if (Date.now() - confirming.since < SETTLE_MS) return;
       const next = confirmKey(confirming.choice, key);
       if (next.done) finishConfirm(next.choice);
       else if (next.choice !== confirming.choice) {

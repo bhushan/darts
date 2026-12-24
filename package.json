@@ -1,6 +1,6 @@
 {
   "name": "@rckstrbhushan/darts",
-  "version": "0.0.4",
+  "version": "0.1.0",
   "type": "module",
   "description": "A small coding agent for your terminal that can also operate your Mac. Any OpenAI-compatible model, up to 20 agents at once.",
   "license": "LicenseRef-MITNC-1.0",
@@ -42,7 +42,8 @@
     "dev": "tsx watch src/cli.ts",
     "build": "tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "test": "node --import tsx --test test/*.test.ts",
-    "test:watch": "node --import tsx --test --watch test/*.test.ts"
+    "test:watch": "node --import tsx --test --watch test/*.test.ts",
+    "prepublishOnly": "npm run build && npx tsc --noEmit && npm test"
   },
   "dependencies": {
     "openai": "^7.82.1"

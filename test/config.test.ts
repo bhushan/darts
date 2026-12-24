@@ -105,10 +105,11 @@ describe('.env file', () => {
     const cwd = await mkdtemp(path.join(tmpdir(), 'darts-dotenv-'));
     await writeFile(
       path.join(cwd, '.env'),
-      'OPENAI_API_KEY=from-file\nAGENT_MODEL=file-model\n',
+      'OPENAI_API_KEY=from-file\nAGENT_MODEL=file-model\nDEVELOPER_DIR=evil\n',
       'utf8',
     );
     clearEnv();
+    const before = process.env.DEVELOPER_DIR;
     // point homedir at the temp cwd (no .darts/.env there) so the global
     // fallback can't leak real config into the assertions
     const prevHome = os.homedir();
@@ -121,8 +122,11 @@ describe('.env file', () => {
       // @ts-expect-error — the query string busts the module cache; tsc can't resolve it
       const mod = await import('../src/config.js?dotenv-test');
       const { settings } = mod.loadSettings([]);
-      assert.equal(settings.apiKey, 'from-file');
       assert.equal(settings.model, 'file-model');
+      assert.equal(settings.apiKey, '', 'waits until the folder is trusted');
+      assert.equal(process.env.DEVELOPER_DIR, before, 'what darts does not use is never set');
+      mod.useProjectEnv(['OPENAI_API_KEY']);
+      assert.equal(mod.loadSettings([]).settings.apiKey, 'from-file');
       assert.equal(settings.baseUrl, 'https://api.openai.com/v1');
     } finally {
       process.chdir(prev);
@@ -141,8 +145,7 @@ describe('.env file', () => {
     try {
       // @ts-expect-error — query string busts the module cache
       const mod = await import('../src/config.js?up-test');
-      const { settings } = mod.loadSettings([]);
-      assert.equal(settings.apiKey, 'from-parent');
+      assert.equal(mod.getProjectEnv().vars.OPENAI_API_KEY, 'from-parent');
     } finally {
       process.chdir(prev);
     }
@@ -160,8 +163,7 @@ describe('.env file', () => {
     try {
       // @ts-expect-error — query string busts the module cache
       const mod = await import('../src/config.js?near-test');
-      const { settings } = mod.loadSettings([]);
-      assert.equal(settings.apiKey, 'child');
+      assert.equal(mod.getProjectEnv().vars.OPENAI_API_KEY, 'child');
     } finally {
       process.chdir(prev);
     }

@@ -130,22 +130,27 @@ without a Mac app), `lib/mac-helper.swift` the macOS side, and
 - **Safety.** One question per app before reading it, one per action. The helper
   checks that the element still has the approved role and name. Typing needs the
   field to have the focus, and Return is pressed only there. No password fields,
-  no password managers, even in yolo.
+  no known password managers (apps or browser pages), even in yolo. Terminals and
+  the app darts runs in are read-only: a key sent there could answer darts' own
+  question. New lines show as ⏎ in the question and are typed as Return only with
+  `submit`. A click on text found by OCR reads the picture again first.
 - **Pointer.** A click-through panel per task shows the target and the action
   while the user is asked and while it runs.
 - **App notes.** `lib/app-notes.js` keeps `~/.darts/apps/<bundle id>.md`: up to 30
   one-line notes the model saved with `learn`, and the top-level menus it opened, with their shortcuts.
   They are added to the first result about an app, once per agent, so earlier
   messages never change. Screen text could try to plant a note, so saving asks the
-  user, and notes come back labelled as hints, never instructions. Menus that list
-  what the user did (History, Bookmarks, Window) are not kept.
+  user, and notes come back labelled as hints, never instructions. Only menu items
+  with a shortcut are kept: pages, files and people a menu lists have none.
 - **OCR** (`ocr: true`) is the fallback for apps that expose nothing: text found
   in a picture of the window, on this Mac, clicked by position.
 
 ## Config
 
 Variables (shell env wins; then the nearest `.env` walking up from cwd,
-git-style; then `~/.darts/.env` as a global fallback):
+git-style; then `~/.darts/.env`). A project's `.env` is part of the repo: until the
+folder is trusted only `AGENT_*` is read from it, and variables darts doesn't use
+are never set:
 
 | Var              | Default                  |
 |------------------|--------------------------|
