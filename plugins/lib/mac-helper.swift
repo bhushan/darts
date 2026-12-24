@@ -740,7 +740,10 @@ func open(_ request: Reply) throws -> Reply {
 final class PointerView: NSView {
     static let size = CGSize(width: 860, height: 110)
     static let tip = CGPoint(x: 430, y: 80)
-    static let color = NSColor(srgbRed: 1, green: 0.36, blue: 0.13, alpha: 1)
+    /// royal blue, lit from the top left
+    static let color = NSColor(srgbRed: 0.255, green: 0.412, blue: 0.882, alpha: 1)
+    static let light = NSColor(srgbRed: 0.47, green: 0.63, blue: 1, alpha: 1)
+    static let deep = NSColor(srgbRed: 0.13, green: 0.25, blue: 0.74, alpha: 1)
 
     var app = ""
     var label = ""
@@ -750,10 +753,10 @@ final class PointerView: NSView {
     /// An arrow with soft corners, its point at `tip`.
     private var arrow: NSBezierPath {
         let t = Self.tip
-        let corners = [(0, 0), (7.6, -25), (12.4, -15.2), (22.6, -11)].map { CGPoint(x: t.x + $0.0, y: t.y + $0.1) }
+        let corners = [(0, 0), (7.4, -27), (12.9, -16.4), (24.4, -12)].map { CGPoint(x: t.x + $0.0, y: t.y + $0.1) }
         let path = NSBezierPath()
         path.move(to: CGPoint(x: (corners[3].x + corners[0].x) / 2, y: (corners[3].y + corners[0].y) / 2))
-        for i in 0..<4 { path.appendArc(from: corners[i], to: corners[(i + 1) % 4], radius: i == 2 ? 1.5 : 2.4) }
+        for i in 0..<4 { path.appendArc(from: corners[i], to: corners[(i + 1) % 4], radius: i == 1 ? 2 : 2.8) }
         path.close()
         return path
     }
@@ -776,17 +779,22 @@ final class PointerView: NSView {
             Self.color.withAlphaComponent(0.9 * (1 - ripple)).setStroke()
             ring.lineWidth = 2
             ring.stroke()
+            // a white rim keeps the ring visible on blue
+            let rim = NSBezierPath(ovalIn: CGRect(x: t.x - r - 1.5, y: t.y - r - 1.5, width: r * 2 + 3, height: r * 2 + 3))
+            NSColor.white.withAlphaComponent(0.6 * (1 - ripple)).setStroke()
+            rim.lineWidth = 1
+            rim.stroke()
         }
 
         let shape = arrow
         shape.lineJoinStyle = .round
-        shape.lineWidth = 4
+        shape.lineWidth = 4.5
         NSGraphicsContext.saveGraphicsState()
-        shadow(0.35, blur: 7, y: -2.5)
+        shadow(0.38, blur: 9, y: -3)
         NSColor.white.setStroke()
         shape.stroke()
         NSGraphicsContext.restoreGraphicsState()
-        NSGradient(starting: Self.color.blended(withFraction: 0.22, of: .white)!, ending: Self.color)!.draw(in: shape, angle: -70)
+        NSGradient(colorsAndLocations: (Self.light, 0), (Self.color, 0.45), (Self.deep, 1))!.draw(in: shape, angle: -60)
 
         guard !label.isEmpty else { return }
         let style = NSMutableParagraphStyle()
