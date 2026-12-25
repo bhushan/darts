@@ -153,13 +153,20 @@ class McpConnection {
       const line = this.buffer.slice(0, idx).trim();
       this.buffer = this.buffer.slice(idx + 1);
       if (!line) continue;
-      let msg: JsonRpcResponse;
+      let msg: JsonRpcResponse & { method?: string };
       try {
         msg = JSON.parse(line);
       } catch {
         continue; // not for us (stray output) — skip
       }
-      const p = msg.id != null ? this.pending.get(msg.id) : undefined;
+      if (msg?.method !== undefined) {
+        // the server's own request or notification: its ids are not ours
+        if (msg.id != null) {
+          this.send({ jsonrpc: '2.0', id: msg.id, ...(msg.method === 'ping' ? { result: {} } : { error: { code: -32601, message: 'not supported' } }) });
+        }
+        continue;
+      }
+      const p = msg?.id != null ? this.pending.get(msg.id) : undefined;
       if (!p) continue;
       this.pending.delete(msg.id);
       if (msg.error) p.reject(new Error(msg.error.message));
@@ -385,7 +392,7 @@ class RemoteConnection {
   async request(method: string, params: Record<string, unknown> = {}, timeoutMs = this.timeoutMs): Promise<unknown> {
     if (method === 'initialize') this.initParams = params;
     const result = await this.post({ jsonrpc: '2.0', id: this.nextId++, method, params }, timeoutMs);
-    if (result === null) return {};
+    if (result === null) throw new Error('the server sent no answer');
     if (result.error) {
       const e = result.error as { code?: number; message?: string };
       throw new Error(e.message ?? `rpc error ${e.code ?? '?'}`);
@@ -445,7 +452,7 @@ function parseMessageStream(text: string): Record<string, unknown> | null {
     if ('id' in msg && ('result' in msg || 'error' in msg)) last = msg;
   };
   let data = '';
-  for (const line of trimmed.split('\n')) {
+  for (const line of trimmed.split(/\r\n|\n|\r/)) {
     if (line === '') {
       flush(data);
       data = '';
