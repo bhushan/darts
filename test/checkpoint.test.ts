@@ -23,6 +23,20 @@ describe('Checkpoints', () => {
     });
   });
 
+  it('restores a file that is not UTF-8 byte for byte', async () => {
+    await withTempDir(async (cwd) => {
+      const file = path.join(cwd, 'latin1.txt');
+      const bytes = Buffer.from('caf\xe9\n', 'latin1');
+      await writeFile(file, bytes);
+      const cp = new Checkpoints();
+      cp.begin();
+      await cp.remember(file);
+      await writeFile(file, 'changed', 'utf8');
+      await cp.undo();
+      assert.deepEqual(await readFile(file), bytes);
+    });
+  });
+
   it('keeps the first copy when two tasks change a file at once', async () => {
     await withTempDir(async (cwd) => {
       const file = path.join(cwd, 'a.txt');

@@ -13,11 +13,19 @@ async function execute(args, ctx) {
     return { content: 'old_string is empty; use write_file to create or replace a file', isError: true };
   }
 
-  let content;
+  let bytes;
   try {
-    content = await fs.readFile(p, 'utf8');
+    bytes = await fs.readFile(p);
   } catch (err) {
     return { content: `error reading file: ${/** @type {Error} */ (err).message}`, isError: true };
+  }
+
+  let content;
+  try {
+    // ignoreBOM keeps a byte order mark in the text, so it is written back
+    content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return { content: `${String(args.path)} is not UTF-8 text, and editing it here would damage it. Change it with a command that keeps its bytes.`, isError: true };
   }
 
   if (!content.includes(oldStr)) {

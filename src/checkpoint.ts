@@ -10,7 +10,7 @@ export const UNDO_DEPTH = 20;
 
 export class Checkpoints {
   // newest last; null = the file did not exist before the turn
-  private turns: Map<string, string | null>[] = [];
+  private turns: Map<string, Buffer | null>[] = [];
 
   /** Starts a new turn. */
   begin(): void {
@@ -23,9 +23,9 @@ export class Checkpoints {
     if (this.turns.length === 0) this.begin();
     const turn = this.turns[this.turns.length - 1];
     if (turn.has(file)) return;
-    let before: string | null;
+    let before: Buffer | null; // bytes: not every file is UTF-8
     try {
-      before = await fs.readFile(file, 'utf8');
+      before = await fs.readFile(file);
     } catch {
       before = null;
     }
@@ -40,7 +40,7 @@ export class Checkpoints {
       if (turn.size === 0) continue;
       for (const [file, before] of turn) {
         if (before === null) await fs.rm(file, { force: true });
-        else await fs.writeFile(file, before, 'utf8');
+        else await fs.writeFile(file, before);
       }
       return [...turn.keys()];
     }

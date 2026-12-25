@@ -160,6 +160,27 @@ describe('write_file', () => {
 });
 
 describe('edit_file', () => {
+  it('leaves a file that is not UTF-8 alone', async () => {
+    await withTempDir(async (cwd) => {
+      const bytes = Buffer.from('caf\xe9 = 1\nx = 2\n', 'latin1');
+      await writeFile(path.join(cwd, 'a.txt'), bytes);
+      const { ctx } = makeCtx(cwd, { yolo: true });
+      const res = await registry.run('edit_file', { path: 'a.txt', old_string: 'x = 2', new_string: 'x = 3' }, ctx);
+      assert.equal(res.isError, true);
+      assert.match(res.content, /not UTF-8/);
+      assert.deepEqual(await readFile(path.join(cwd, 'a.txt')), bytes);
+    });
+  });
+
+  it('keeps a byte order mark', async () => {
+    await withTempDir(async (cwd) => {
+      await writeFile(path.join(cwd, 'a.txt'), '\ufeffx = 2\n', 'utf8');
+      const { ctx } = makeCtx(cwd, { yolo: true });
+      await registry.run('edit_file', { path: 'a.txt', old_string: 'x = 2', new_string: 'x = 3' }, ctx);
+      assert.equal(await readFile(path.join(cwd, 'a.txt'), 'utf8'), '\ufeffx = 3\n');
+    });
+  });
+
   it('replaces an exact match', async () => {
     await withTempDir(async (cwd) => {
       await writeFile(path.join(cwd, 'a.txt'), 'hello world\n', 'utf8');
