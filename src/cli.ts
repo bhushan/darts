@@ -1132,18 +1132,12 @@ async function main(): Promise<void> {
       continue;
     }
     if (input === '/undo') {
-      let files: string[] | null;
-      try {
-        files = await checkpoints.undo();
-      } catch (err) {
-        outT(p.red(`undo failed: ${oneLine((err as Error).message)}`) + '\n');
-        drawFooter();
-        continue;
-      }
-      if (files === null) {
-        outT(p.dim('nothing to undo') + '\n');
-      } else {
-        for (const f of files) outT(p.dim(`restored ${oneLine(path.relative(settings.cwd, f) || f)}`) + '\n');
+      const undone = await checkpoints.undo();
+      if (undone === null) outT(p.dim('nothing to undo') + '\n');
+      const { files, failed } = undone ?? { files: [], failed: [] };
+      for (const f of files) outT(p.dim(`restored ${oneLine(path.relative(settings.cwd, f) || f)}`) + '\n');
+      for (const f of failed) outT(p.red(`could not restore ${oneLine(path.relative(settings.cwd, f.file) || f.file)}: ${oneLine(f.reason)} (/undo tries again)`) + '\n');
+      if (files.length > 0) {
         // the model must know its edits are gone, or it builds on them
         history = [...history, { role: 'user', content: undoNote(files, settings.cwd) }];
         await save();
