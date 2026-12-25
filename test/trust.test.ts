@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { findRepoCode, isTrusted, rememberTrust } from '../src/trust.js';
 import { withTempDir } from './test-utils.js';
@@ -67,6 +67,28 @@ describe('repo code trust', () => {
       const before = (await findRepoCode(cwd))!;
       await writeFile(path.join(cwd, 'plugins', 'helper.cjs'), '1', 'utf8');
       assert.notEqual((await findRepoCode(cwd))!.hash, before.hash);
+    });
+  });
+
+  it('notices a change in a subfolder, also one reached through a link', async () => {
+    await withTempDir(async (base) => {
+      const { cwd } = await setup(base);
+      const lib = path.join(cwd, 'plugins', 'lib', 'deep');
+      const shared = path.join(cwd, 'shared');
+      await mkdir(lib, { recursive: true });
+      await mkdir(shared);
+      await symlink(shared, path.join(cwd, 'plugins', 'linked'));
+      await symlink(path.join(cwd, 'plugins'), path.join(lib, 'loop')); // must not go round for ever
+      const seen = new Set([(await findRepoCode(cwd))!.hash]);
+      for (const file of [path.join(lib, 'h.js'), path.join(shared, 's.js')]) {
+        for (const text of ['1', '2']) {
+          await writeFile(file, text, 'utf8');
+          const { hash } = (await findRepoCode(cwd))!;
+          assert.ok(!seen.has(hash), `${file} = ${text}`);
+          seen.add(hash);
+        }
+      }
+      assert.equal((await findRepoCode(cwd))!.items.length, 2, 'only the plugins themselves are listed');
     });
   });
 

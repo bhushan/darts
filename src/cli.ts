@@ -121,6 +121,7 @@ const SETTLE_MS = 400;
 async function askTrust(cwd: string, code: RepoCode): Promise<boolean> {
   console.log(`This folder wants to change what darts runs or connects to:\n  ${oneLine(cwd)}\n`);
   for (const item of code.items) console.log(`  - ${item}`);
+  if (code.items.some((i) => /^(plugin|mcp) /.test(i))) console.log('\nCode these load from outside plugins/ can change without a new question.');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', () => process.exit(130));
   const answer = await Promise.race([

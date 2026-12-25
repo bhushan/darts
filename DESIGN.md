@@ -369,8 +369,9 @@ cwd is checked.
 
 Plugins and MCP servers run code at startup, so darts first lists them and asks
 (`src/trust.ts`). A yes is stored in `~/.darts/trusted.json` with a hash of
-`.mcp.json` and the files directly in `plugins/`; a change asks again. Scripts
-that an MCP command points to are not hashed. Without a terminal nothing is
+`.mcp.json` and every file under `plugins/`, subfolders and links
+included; a change asks again. Scripts that an MCP command points to, and what
+plugins import from elsewhere, are not hashed. Without a terminal nothing is
 loaded unless `--trust` is passed. `--yolo` does not imply trust.
 
 ## Sessions
