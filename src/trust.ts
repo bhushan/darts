@@ -3,7 +3,7 @@
 // change (say, from a git pull) asks again.
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isBuiltinDir } from './builtins.js';
@@ -26,6 +26,23 @@ function printable(s: string): string {
   return clean(s).replace(/[\p{Cc}\p{Cf}]/gu, '?');
 }
 
+/**
+ * Every file under a folder, by path. Links are followed, as import does; a
+ * folder already on the way down is not entered again.
+ */
+async function filesIn(dir: string, prefix = '', above: string[] = []): Promise<string[]> {
+  const real = await realpath(dir).catch(() => null);
+  if (real === null || above.includes(real)) return [];
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const found: string[] = [];
+  for (const name of names.sort()) {
+    const full = path.join(dir, name);
+    if ((await stat(full).catch(() => null))?.isDirectory()) found.push(...(await filesIn(full, `${prefix}${name}/`, [...above, real])));
+    else found.push(prefix + name);
+  }
+  return found;
+}
+
 /** What this folder would run at startup, or null when there is nothing. */
 export async function findRepoCode(cwd: string, projectEnv: ProjectEnv | null = null): Promise<RepoCode | null> {
   const hash = createHash('sha256');
@@ -36,10 +53,11 @@ export async function findRepoCode(cwd: string, projectEnv: ProjectEnv | null = 
 
   const dir = path.join(cwd, 'plugins');
   // darts' own tools, already running, when it is started in its own repo
-  const names = (await isBuiltinDir(dir)) ? [] : await readdir(dir).catch(() => [] as string[]);
-  for (const name of names.sort()) {
-    if (PLUGIN_EXTENSIONS.has(path.extname(name))) items.push(printable(`plugin plugins/${name}`));
-    // every file counts, since a plugin can import its neighbours
+  const names = (await isBuiltinDir(dir)) ? [] : await filesIn(dir);
+  for (const name of names) {
+    // only the top level is loaded as plugins
+    if (!name.includes('/') && PLUGIN_EXTENSIONS.has(path.extname(name))) items.push(printable(`plugin plugins/${name}`));
+    // every file counts, since a plugin can import any of them
     add(name, await readFile(path.join(dir, name)).catch(() => ''));
   }
 
