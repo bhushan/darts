@@ -17,7 +17,9 @@ user prompt
       messages.push(tool result)
 ```
 
-- **Stop condition:** assistant message with no `tool_calls`.
+- **Stop condition:** assistant message with no `tool_calls`. When the model hit
+  its output limit (`finish_reason: length`) the answer is marked as cut off;
+  a one-off run then exits 1, and a task counts as failed.
 - **Iteration cap:** `--max-turns` (default 25) so it can't run away.
 - **Parallel reads:** a run of consecutive calls to tools marked
   `concurrent` (read-only, never asks: `read_file`, `list_dir`, `grep`,

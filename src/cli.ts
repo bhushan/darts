@@ -730,6 +730,7 @@ async function main(): Promise<void> {
     if (result.error !== undefined) outT(`\n${p.red(`[error] ${printable(result.error)}`)}\n`);
     else if (result.stopped) outT(`\n${p.red(printable(result.answer))}\n`);
     else endOfStream(result.answer);
+    if (result.cutOff) outT(p.red(`[cut off: the model reached its output limit${prompt ? '' : '; say "go on" for the rest'}]`) + '\n');
   };
 
   if (prompt) {
@@ -737,7 +738,7 @@ async function main(): Promise<void> {
     flushMd();
     if (result.cancelled) outT(`\n${p.red('[cancelled]')}\n`);
     else reportEnd(result);
-    if (result.cancelled || result.stopped || result.error !== undefined) process.exitCode = 1;
+    if (result.cancelled || result.stopped || result.cutOff || result.error !== undefined) process.exitCode = 1;
     await mcp?.close();
     rl.close();
     if (!mcp) process.exit(); // cancelled while servers were still connecting
