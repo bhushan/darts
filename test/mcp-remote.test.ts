@@ -691,3 +691,40 @@ describe('remote mcp servers', () => {
     }
   });
 });
+
+describe('answers in an event stream', () => {
+  const callWith = async (stream: (id: unknown) => string): Promise<{ content: string; isError?: boolean }> => {
+    let res: { content: string; isError?: boolean } | undefined;
+    await withTempDir(async (cwd) => {
+      const standard = standardHandler([{ name: 't' }]);
+      const server = await startServer((body, respond) => {
+        if (body.method === 'tools/call') respond(200, { 'content-type': 'text/event-stream' }, stream(body.id));
+        else standard(body, respond);
+      });
+      await writeFile(path.join(cwd, '.mcp.json'), JSON.stringify({ s: { url: server.url } }), 'utf8');
+      const mcp = await loadMcpTools(cwd, { log: () => {}, auth: false });
+      try {
+        res = await mcp.tools[0].execute({}, makeCtx(cwd).ctx);
+      } finally {
+        await mcp.close();
+        await server.close();
+      }
+    });
+    return res!;
+  };
+  const progress = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/message', params: { data: 'working' } });
+  const answer = (id: unknown): string => JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'real answer' }] } });
+
+  for (const [name, nl] of [['LF', '\n'], ['CRLF', '\r\n'], ['CR', '\r']]) {
+    it(`finds the answer after a progress message, lines ending in ${name}`, async () => {
+      const res = await callWith((id) => [progress, answer(id)].map((m) => `event: message${nl}data: ${m}${nl}${nl}`).join(''));
+      assert.equal(res.content, 'real answer');
+    });
+  }
+
+  it('reports a missing answer as an error, not as an empty result', async () => {
+    const res = await callWith(() => `data: ${progress}\n\n`);
+    assert.equal(res.isError, true);
+    assert.match(res.content, /no answer/);
+  });
+});

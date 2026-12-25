@@ -86,6 +86,36 @@ function isAlive(pid: number): boolean {
   }
 }
 
+describe('a server that sends requests of its own', () => {
+  it('gets its ping answered, and does not mix it up with the answer to a call', async () => {
+    await withTempDir(async (cwd) => {
+      // the ping has the id of our own call, and the call waits for the pong
+      await writeFile(path.join(cwd, 'server.mjs'), `
+import { createInterface } from 'node:readline';
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+let call;
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: '2025-06-18' } });
+  else if (m.method === 'tools/list') send({ id: m.id, result: { tools: [{ name: 't' }] } });
+  else if (m.method === 'tools/call') { call = m.id; send({ id: m.id, method: 'ping' }); send({ id: 'r1', method: 'roots/list' }); }
+  else if (m.id === 'r1') send({ id: call, result: { content: [{ type: 'text', text: 'real answer, roots: ' + m.error?.code }] } });
+  else if (call !== undefined && m.id === call && !m.result) process.exit(1);
+});
+`, 'utf8');
+      await writeFile(path.join(cwd, '.mcp.json'), JSON.stringify({ s: { command: process.execPath, args: [path.join(cwd, 'server.mjs')] } }), 'utf8');
+      const { ctx } = makeCtx(cwd);
+      const mcp = await loadMcpTools(cwd, { log: () => {}, callMs: 5000 });
+      try {
+        const res = await mcp.tools[0].execute({}, ctx);
+        assert.equal(res.content, 'real answer, roots: -32601');
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+});
+
 describe('loadMcpConfig', () => {
   it('parses .mcp.json', async () => {
     await withTempDir(async (cwd) => {
