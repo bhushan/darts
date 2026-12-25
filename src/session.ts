@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, promises as fs } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { linkIn } from './datadir.js';
 import { oneLine } from './printable.js';
@@ -31,6 +32,20 @@ export function loadSession(cwd: string, name = ''): ChatCompletionMessageParam[
   }
 }
 
+/**
+ * The name a new conversation is saved under: `name`, or a dated one when a
+ * conversation (or a file that can't be read) is already there.
+ */
+export function freeSessionName(cwd: string, name: string, now = new Date()): string {
+  const taken = (n: string): boolean => existsSync(sessionFile(cwd, n)) && loadSession(cwd, n)?.length !== 0;
+  if (!taken(name)) return name;
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  const dated = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  let free = dated;
+  for (let i = 2; taken(free); i++) free = `${dated}-${i}`;
+  return free;
+}
+
 export async function saveSession(
   cwd: string,
   history: ChatCompletionMessageParam[],
@@ -39,7 +54,15 @@ export async function saveSession(
   const file = sessionFile(cwd, name);
   if (linked(cwd, file)) return;
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, JSON.stringify(history, null, 2), { encoding: 'utf8', mode: 0o600 });
+  // written beside it first: a crash halfway must not damage the saved one
+  const partial = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(partial, JSON.stringify(history, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await fs.rename(partial, file);
+  } catch (err) {
+    await fs.rm(partial, { force: true });
+    throw err;
+  }
 }
 
 export async function clearSession(cwd: string, name = ''): Promise<void> {
