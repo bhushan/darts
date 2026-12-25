@@ -38,6 +38,8 @@ export interface AgentResult {
   cancelled?: boolean;
   /** the turn cap ended the run before the model finished */
   stopped?: boolean;
+  /** the answer stops where the model hit its output limit */
+  cutOff?: boolean;
   /** a model call failed; history holds the work done before it */
   error?: string;
   /** cachedTokens: the part of promptTokens the provider served from its cache */
@@ -122,6 +124,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
     }
 
     let content = '';
+    let cutOff = false;
     const toolCalls: AccToolCall[] = [];
     const callUsage = { promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
 
@@ -162,6 +165,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
           callUsage.completionTokens += chunk.usage.completion_tokens ?? 0;
           callUsage.cachedTokens += chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
         }
+        if (chunk.choices?.[0]?.finish_reason === 'length') cutOff = true;
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) continue;
         if (delta.content) {
@@ -230,7 +234,7 @@ export async function runAgent(opts: AgentOptions): Promise<AgentResult> {
     meter.report(callUsage.promptTokens + callUsage.completionTokens, convo.messages);
 
     if (toolCalls.length === 0) {
-      return { answer: content, history: toHistory(convo), usage: usageSeen ? usageTotal : undefined };
+      return { answer: content, history: toHistory(convo), cutOff, usage: usageSeen ? usageTotal : undefined };
     }
 
     for (const [i, call] of toolCalls.entries()) {

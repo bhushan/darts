@@ -23,6 +23,8 @@ interface MockReply {
   content?: string | null;
   tool_calls?: MockToolCall[];
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+  /** why the model stopped; default 'stop' or 'tool_calls' */
+  finish?: string;
   /** answer with this HTTP error instead of a completion */
   status?: number;
 }
@@ -47,7 +49,7 @@ function sseBody(reply: MockReply): string {
   }
   events.push(
     JSON.stringify({
-      choices: [{ index: 0, delta: {}, finish_reason: reply.tool_calls?.length ? 'tool_calls' : 'stop' }],
+      choices: [{ index: 0, delta: {}, finish_reason: reply.finish ?? (reply.tool_calls?.length ? 'tool_calls' : 'stop') }],
     }),
   );
   if (reply.usage) events.push(JSON.stringify({ choices: [], usage: reply.usage }));
@@ -434,6 +436,24 @@ describe('cli polish flags', () => {
       assert.match(run.stdout, /\/clear/);
       assert.match(run.stdout, /\/session/);
     } finally {
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('says when an answer was cut off, and fails a one-off run', async () => {
+    const ws = await makeWorkspace();
+    const reply: MockReply = { role: 'assistant', content: 'The fix is to', finish: 'length', usage };
+    const server = await startMock([reply, reply]);
+    const env = { OPENAI_BASE_URL: server.url, OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' };
+    try {
+      const once = await runCli(ws, ['hi'], { env });
+      assert.match(once.stdout, /The fix is to[\s\S]*cut off/);
+      assert.equal(once.code, 1);
+      const repl = await runCli(ws, [], { stdin: 'hi\n/exit\n', env });
+      assert.match(repl.stdout, /The fix is to[\s\S]*cut off/);
+      assert.equal(repl.code, 0);
+    } finally {
+      await server.close();
       await rm(ws, { recursive: true, force: true });
     }
   });

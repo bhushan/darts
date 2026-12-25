@@ -102,9 +102,10 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
             onTool: (tool, args) => onEvent({ kind: 'tool', task, name: tool, args }),
           });
           if (result.usage) onUsage(result.usage);
-          ok = !result.error && !result.stopped && !result.cancelled;
+          ok = !result.error && !result.stopped && !result.cancelled && !result.cutOff;
           if (result.error) text = `failed: ${result.error}`;
           else text = result.cancelled ? 'cancelled' : result.answer;
+          if (result.cutOff) text += '\n[cut off: the model reached its output limit]';
         } catch (err) {
           text = `failed: ${(err as Error).message}`;
         }

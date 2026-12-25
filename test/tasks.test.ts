@@ -48,6 +48,23 @@ function setup(opts: { fail?: string; probe?: (ctx: RunContext) => Promise<void>
 
 const two = { tasks: [{ name: 'music', prompt: 'play a song' }, { name: 'tests', prompt: 'run the tests' }] };
 
+describe('a task whose report is cut off', () => {
+  it('counts as failed and says so', async () => {
+    const create = async () => (async function* () {
+      yield { choices: [{ index: 0, delta: { content: 'Half a rep' }, finish_reason: 'length' }] };
+    })();
+    const { ctx } = makeCtx('/tmp', {});
+    const events: TaskEvent[] = [];
+    const runner = createTaskRunner({
+      client: { chat: { completions: { create } } } as unknown as OpenAI, settings: ctx.settings, registry: createRegistry([]),
+      systemPrompt: 'sys', colors: new TaskColors(), onEvent: (e) => events.push(e), onUsage: () => {},
+    });
+    const [result] = await runner([{ name: 'a', prompt: 'x' }], ctx);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /Half a rep[\s\S]*cut off/);
+  });
+});
+
 describe('run_tasks', () => {
   it('runs the tasks at the same time and returns every answer', async () => {
     let running = 0;

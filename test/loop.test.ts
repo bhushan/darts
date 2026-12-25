@@ -158,6 +158,20 @@ function longHistory(): ChatCompletionMessageParam[] {
   return h;
 }
 
+describe('an answer cut off at the output limit', () => {
+  it('is reported as cut off', async () => {
+    const chunks = [chunkOf({ content: 'The fix is to' }), chunkOf({}, 'length')];
+    await runWith([{ chunks }], 'hi', {}, ({ result }) => {
+      assert.equal(result.answer, 'The fix is to');
+      assert.equal(result.cutOff, true);
+    });
+  });
+
+  it('is not claimed for a finished answer', async () => {
+    await runWith([{ content: 'done' }], 'hi', {}, ({ result }) => assert.ok(!result.cutOff));
+  });
+});
+
 describe('runAgent basics', () => {
   it('returns the final answer when the model stops calling tools', async () => {
     await runWith([{ content: 'all done' }], 'do the thing', {}, async ({ result }) => {
