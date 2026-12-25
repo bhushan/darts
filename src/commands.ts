@@ -7,7 +7,7 @@ export interface Command {
 }
 
 export const REPL_COMMANDS: Command[] = [
-  { name: '/clear', help: 'reset the session (memory + .darts/session.json)' },
+  { name: '/clear', help: 'reset the session (memory + its saved file)' },
   {
     name: '/session',
     help: "list sessions; /session <name> loads or starts one ('default' = the unnamed)",

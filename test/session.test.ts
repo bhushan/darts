@@ -1,10 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import {
   clearSession,
+  freeSessionName,
   listSessions,
   loadCurrent,
   loadSession,
@@ -65,6 +66,14 @@ describe('saveSession / loadSession', () => {
     });
   });
 
+  it('leaves no half-written or temporary file behind', async () => {
+    await withTempDir(async (cwd) => {
+      await saveSession(cwd, history);
+      await saveSession(cwd, history);
+      assert.deepEqual(await readdir(path.join(cwd, '.darts')), ['session.json']);
+    });
+  });
+
   it('overwrites a previous session', async () => {
     await withTempDir(async (cwd) => {
       await saveSession(cwd, history);
@@ -72,6 +81,35 @@ describe('saveSession / loadSession', () => {
       const loaded = loadSession(cwd);
       assert.equal(loaded?.length, 1);
       assert.equal(loaded?.[0].role, 'user');
+    });
+  });
+});
+
+describe('freeSessionName', () => {
+  const now = new Date(2026, 11, 25, 9, 5, 7);
+
+  it('keeps a name nothing is saved under, or only an empty conversation', async () => {
+    await withTempDir(async (cwd) => {
+      assert.equal(freeSessionName(cwd, '', now), '');
+      await saveSession(cwd, [], 'alpha');
+      assert.equal(freeSessionName(cwd, 'alpha', now), 'alpha');
+    });
+  });
+
+  it('gives a dated name when a conversation is saved there, and never the same one twice', async () => {
+    await withTempDir(async (cwd) => {
+      await saveSession(cwd, history);
+      assert.equal(freeSessionName(cwd, '', now), '2026-12-25-090507');
+      await saveSession(cwd, history, '2026-12-25-090507');
+      assert.equal(freeSessionName(cwd, '', now), '2026-12-25-090507-2');
+    });
+  });
+
+  it('does not take a file it cannot read for an empty one', async () => {
+    await withTempDir(async (cwd) => {
+      await mkdir(path.join(cwd, '.darts'), { recursive: true });
+      await writeFile(sessionFile(cwd), '{not json', 'utf8');
+      assert.equal(freeSessionName(cwd, '', now), '2026-12-25-090507');
     });
   });
 });

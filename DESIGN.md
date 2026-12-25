@@ -378,15 +378,17 @@ loaded unless `--trust` is passed. `--yolo` does not imply trust.
 In a git project darts adds `.darts/` to the repo root's `.gitignore` at startup,
 unless git already ignores it (`src/gitignore.ts`).
 
-The REPL persists history to `.darts/session.json` after every turn. Each run
+The REPL persists history to `.darts/` after every turn. Each run
 starts with a fresh (empty) context — a saved conversation is only loaded
 when asked for: `/session` lists the sessions, `/session <name>` loads one
 (`'default'` is the unnamed session; named ones live in
 `.darts/sessions/<name>.json`). The active session's name is remembered
 across restarts in `.darts/current`, but its messages stay on disk until
-loaded. Switching only saves the outgoing history when it is non-empty, so
-a fresh start never overwrites a saved session. `/clear` wipes the active
-session; single-shot mode is stateless. Stored history excludes the system
+loaded. A run only writes to, or clears, a session file it made or loaded: when
+a conversation is already saved under the active name, the new one gets a dated
+name (`2026-12-25-143205`), and startup says how to load the earlier one. Files
+are written beside the old one and renamed, so a crash can't damage it.
+`/clear` wipes the active session; single-shot mode is stateless. Stored history excludes the system
 prompt (re-prepended each run).
 
 ## Testing

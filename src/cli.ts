@@ -26,6 +26,7 @@ import type { AgentResult } from './loop.js';
 import {
   loadSession,
   saveSession,
+  freeSessionName,
   clearSession,
   listSessions,
   loadCurrent,
@@ -818,6 +819,21 @@ async function main(): Promise<void> {
   // is the only way to load a saved conversation.
   let currentName = loadCurrent(settings.cwd);
   let history: ChatCompletionMessageParam[] = [];
+  // True once this run made or loaded the file under currentName. Until then
+  // that file is an earlier conversation, which must not be written over.
+  let ownsFile = false;
+  const save = async (): Promise<void> => {
+    if (!ownsFile) {
+      const name = freeSessionName(settings.cwd, currentName);
+      if (name !== currentName) {
+        currentName = name;
+        await saveCurrent(settings.cwd, name);
+        outT(p.dim(`saving this conversation as '${name}'`) + '\n');
+      }
+      ownsFile = true;
+    }
+    await saveSession(settings.cwd, history, currentName);
+  };
 
   const uiState = (): StatusBarState => ({
     model: settings.model,
@@ -1050,7 +1066,12 @@ async function main(): Promise<void> {
   footerLive = true;
   outT(banner + '\n');
   if (settings.fresh) outT(p.dim('starting fresh session') + '\n');
-  else if (currentName !== '') outT(p.dim(`session '${currentName}' (empty)`) + '\n');
+  else {
+    const label = currentName === '' ? 'default' : currentName;
+    const saved = loadSession(settings.cwd, currentName)?.length ?? 0;
+    if (saved > 0) outT(p.dim(`last conversation: /session ${label} loads it (${saved} msg)`) + '\n');
+    else if (currentName !== '') outT(p.dim(`session '${currentName}' (empty)`) + '\n');
+  }
   drawFooter();
   getClient().catch(() => {}); // load the SDK while the user types; a turn reports a failure
 
@@ -1076,7 +1097,8 @@ async function main(): Promise<void> {
       sessionTokens = 0;
       lastIn = undefined;
       lastOut = undefined;
-      await clearSession(settings.cwd, currentName);
+      if (ownsFile) await clearSession(settings.cwd, currentName);
+      ownsFile = false;
       checkpoints.clear();
       if (regionFlow) {
         out('\x1b[2J');
@@ -1103,7 +1125,7 @@ async function main(): Promise<void> {
       if (output !== null) {
         // the next turn sees it, like anything else said in this session
         history = [...history, { role: 'user', content: shellNote(cmd, code, output) }];
-        await saveSession(settings.cwd, history, currentName);
+        await save();
         drawFooter();
       }
       continue;
@@ -1123,7 +1145,7 @@ async function main(): Promise<void> {
         for (const f of files) outT(p.dim(`restored ${oneLine(path.relative(settings.cwd, f) || f)}`) + '\n');
         // the model must know its edits are gone, or it builds on them
         history = [...history, { role: 'user', content: undoNote(files, settings.cwd) }];
-        await saveSession(settings.cwd, history, currentName);
+        await save();
       }
       drawFooter();
       continue;
@@ -1144,15 +1166,16 @@ async function main(): Promise<void> {
         }
       } else {
         // 'default' is the reserved label for the unnamed session, so every
-        // row in the list can be loaded by the label it shows. A fresh
-        // (empty) context must not overwrite the session we leave behind,
-        // so only a non-empty history is saved on the way out.
+        // row in the list can be loaded by the label it shows. An empty
+        // context has nothing to save on the way out.
         const name = label === 'default' ? '' : label;
-        if (history.length > 0) await saveSession(settings.cwd, history, currentName);
+        if (history.length > 0) await save();
         currentName = name;
         await saveCurrent(settings.cwd, name);
-        history = loadSession(settings.cwd, name) ?? [];
-        await saveSession(settings.cwd, history, name);
+        const loaded = loadSession(settings.cwd, name);
+        history = loaded ?? [];
+        ownsFile = loaded !== null;
+        if (!loaded) await save(); // a new name, or a file that can't be read
         sessionTokens = 0;
         lastIn = undefined;
         lastOut = undefined;
@@ -1168,7 +1191,7 @@ async function main(): Promise<void> {
     if (result.cancelled) {
       // Kept, partial answer and all, so the next message can steer it.
       history = result.history;
-      await saveSession(settings.cwd, history, currentName);
+      await save();
       outT(`\n${p.red('[interrupted]')}\n`);
       // what was typed meanwhile is the steer: it goes next, as one message
       const steer = takeQueued(lineQueue);
@@ -1180,7 +1203,7 @@ async function main(): Promise<void> {
     // know which files it already changed.
     if (result.error !== undefined && result.history.at(-1)?.role === 'tool') {
       history = result.history;
-      await saveSession(settings.cwd, history, currentName);
+      await save();
     }
     if (result.error !== undefined) {
       reportEnd(result);
@@ -1196,7 +1219,7 @@ async function main(): Promise<void> {
       lastOut = result.usage.completionTokens;
       lastCached = result.usage.cachedTokens;
     }
-    await saveSession(settings.cwd, history, currentName);
+    await save();
     reportEnd(result);
     drawFooter();
   }

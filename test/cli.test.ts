@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -700,6 +700,67 @@ describe('cli repl', () => {
     } finally {
       await rm(ws, { recursive: true, force: true });
     }
+  });
+
+  describe('with a conversation saved by an earlier run', () => {
+    const old = [
+      { role: 'user', content: 'old question' },
+      { role: 'assistant', content: 'old answer' },
+    ];
+    const withSaved = async (
+      stdin: string,
+      check: (ws: string, run: { stdout: string }, server: MockServer) => Promise<void>,
+      saved = JSON.stringify(old),
+    ): Promise<void> => {
+      const ws = await makeWorkspace();
+      await mkdir(path.join(ws, '.darts'), { recursive: true });
+      await writeFile(path.join(ws, '.darts', 'session.json'), saved, 'utf8');
+      const server = await startMock([
+        { role: 'assistant', content: 'one', usage },
+        { role: 'assistant', content: 'two', usage },
+      ]);
+      try {
+        const run = await runCli(ws, [], {
+          stdin,
+          env: { OPENAI_BASE_URL: server.url, OPENAI_API_KEY: 'test-key', AGENT_MODEL: 'mock-model' },
+        });
+        assert.equal(run.code, 0);
+        await check(ws, run, server);
+      } finally {
+        await server.close();
+        await rm(ws, { recursive: true, force: true });
+      }
+    };
+    const readSaved = async (ws: string, ...file: string[]): Promise<{ content: string }[]> =>
+      JSON.parse(await readFile(path.join(ws, '.darts', ...file), 'utf8'));
+
+    it('keeps it, and saves the new conversation under a name of its own', () =>
+      withSaved('hello\nagain\n/exit\n', async (ws, run) => {
+        assert.deepEqual(await readSaved(ws, 'session.json'), old);
+        const names = await readdir(path.join(ws, '.darts', 'sessions'));
+        assert.equal(names.length, 1, 'both turns go to one file');
+        assert.equal((await readSaved(ws, 'sessions', names[0])).length, 4);
+        assert.match(run.stdout, /\/session default/, 'says how to get the old one back');
+      }));
+
+    it('keeps it when it is loaded after the new conversation began', () =>
+      withSaved('hello\n/session default\nmore\n/exit\n', async (ws, _run, server) => {
+        assert.ok(server.requests[1].messages.some((m) => m.content === 'old question'));
+        const saved = await readSaved(ws, 'session.json');
+        assert.deepEqual(saved.map((m) => m.content), ['old question', 'old answer', 'more', 'two']);
+        assert.equal((await readdir(path.join(ws, '.darts', 'sessions'))).length, 1);
+      }));
+
+    it('/clear only deletes a conversation this run made or loaded', async () => {
+      await withSaved('/clear\n/exit\n', async (ws) => assert.deepEqual(await readSaved(ws, 'session.json'), old));
+      await withSaved('/session default\n/clear\n/exit\n', async (ws) =>
+        assert.ok(!await exists(path.join(ws, '.darts', 'session.json'))));
+    });
+
+    it('does not write over a session file it cannot read', () =>
+      withSaved('/session default\nhello\n/exit\n', async (ws) => {
+        assert.equal(await readFile(path.join(ws, '.darts', 'session.json'), 'utf8'), '{damaged');
+      }, '{damaged'));
   });
 
   it('passes an unknown slash command through to the model', async () => {
