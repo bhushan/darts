@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Checkpoints, undoNote } from '../src/checkpoint.js';
 import { withTempDir } from './test-utils.js';
@@ -18,7 +18,7 @@ describe('Checkpoints', () => {
       await writeFile(file, 'first', 'utf8');
       await cp.remember(file); // a second change in the same turn keeps the first copy
       await writeFile(file, 'second', 'utf8');
-      assert.deepEqual(await cp.undo(), [file]);
+      assert.deepEqual(await cp.undo(), { files: [file], failed: [] });
       assert.equal(await readFile(file, 'utf8'), 'before');
     });
   });
@@ -59,7 +59,7 @@ describe('Checkpoints', () => {
       cp.begin();
       await cp.remember(file);
       await writeFile(file, 'made by the agent', 'utf8');
-      assert.deepEqual(await cp.undo(), [file]);
+      assert.deepEqual(await cp.undo(), { files: [file], failed: [] });
       assert.equal(await exists(file), false);
     });
   });
@@ -81,6 +81,42 @@ describe('Checkpoints', () => {
       await cp.undo();
       assert.equal(await readFile(file, 'utf8'), 'v0');
       assert.equal(await cp.undo(), null, 'nothing left to undo');
+    });
+  });
+
+  it('refuses a path it cannot keep a copy of, and does not record it as new', async () => {
+    await withTempDir(async (cwd) => {
+      const dir = path.join(cwd, 'dir');
+      await mkdir(dir);
+      const cp = new Checkpoints();
+      cp.begin();
+      await assert.rejects(cp.remember(dir), /EISDIR/);
+      assert.equal(await cp.undo(), null);
+      assert.ok(await exists(dir));
+    });
+  });
+
+  it('restores the other files when one fails, and tries that one again next time', async () => {
+    await withTempDir(async (cwd) => {
+      const [stuck, fine] = [path.join(cwd, 'stuck.txt'), path.join(cwd, 'fine.txt')];
+      const cp = new Checkpoints();
+      cp.begin();
+      for (const file of [stuck, fine]) {
+        await writeFile(file, 'before', 'utf8');
+        await cp.remember(file);
+        await writeFile(file, 'after', 'utf8');
+      }
+      await rm(stuck);
+      await mkdir(stuck); // a folder in its place: it can't be written
+      const first = await cp.undo();
+      assert.deepEqual(first?.files, [fine]);
+      assert.equal(first?.failed[0].file, stuck);
+      assert.match(first!.failed[0].reason, /EISDIR/);
+      assert.equal(await readFile(fine, 'utf8'), 'before');
+
+      await rm(stuck, { recursive: true });
+      assert.deepEqual(await cp.undo(), { files: [stuck], failed: [] });
+      assert.equal(await readFile(stuck, 'utf8'), 'before');
     });
   });
 

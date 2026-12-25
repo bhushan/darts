@@ -8,6 +8,11 @@ import path from 'node:path';
 /** How many turns /undo can reach back; older copies are dropped to bound memory. */
 export const UNDO_DEPTH = 20;
 
+export interface Undone {
+  files: string[];
+  failed: { file: string; reason: string }[];
+}
+
 export class Checkpoints {
   // newest last; null = the file did not exist before the turn
   private turns: Map<string, Buffer | null>[] = [];
@@ -18,7 +23,7 @@ export class Checkpoints {
     if (this.turns.length > UNDO_DEPTH) this.turns.shift();
   }
 
-  /** Keeps the file's current content, once per turn, before it is changed. */
+  /** Keeps the file's current content, once per turn, before it is changed. Throws if it can't: don't change it then. */
   async remember(file: string): Promise<void> {
     if (this.turns.length === 0) this.begin();
     const turn = this.turns[this.turns.length - 1];
@@ -26,23 +31,33 @@ export class Checkpoints {
     let before: Buffer | null; // bytes: not every file is UTF-8
     try {
       before = await fs.readFile(file);
-    } catch {
+    } catch (err) {
+      // unreadable is not the same as new: undo would delete it
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       before = null;
     }
     // another task may have got here first, before either changed the file
     if (!turn.has(file)) turn.set(file, before);
   }
 
-  /** Restores the newest turn that changed files; the files restored, or null if none. */
-  async undo(): Promise<string[] | null> {
+  /** Restores the newest turn that changed files, or null if none. Files that fail stay for another try. */
+  async undo(): Promise<Undone | null> {
     while (this.turns.length > 0) {
       const turn = this.turns.pop()!;
       if (turn.size === 0) continue;
+      const done: Undone = { files: [], failed: [] };
       for (const [file, before] of turn) {
-        if (before === null) await fs.rm(file, { force: true });
-        else await fs.writeFile(file, before);
+        try {
+          if (before === null) await fs.rm(file, { force: true });
+          else await fs.writeFile(file, before);
+          turn.delete(file);
+          done.files.push(file);
+        } catch (err) {
+          done.failed.push({ file, reason: (err as Error).message });
+        }
       }
-      return [...turn.keys()];
+      if (turn.size > 0) this.turns.push(turn);
+      return done;
     }
     return null;
   }

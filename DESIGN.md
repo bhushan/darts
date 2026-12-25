@@ -71,7 +71,8 @@ path escapes are noted but permitted.
   its path to `ctx.checkpoint`; the REPL keeps the file's content from before
   each turn (`src/checkpoint.ts`, last 20 turns, in memory). `/undo` puts the
   newest turn's files back (deleting files it created) and adds a note to
-  history so the model knows. Changes made through `bash` are not tracked.
+  history so the model knows. A file that can't be put back doesn't stop the
+  others, and the next `/undo` tries it again. Changes made through `bash` are not tracked.
 - Confirmation prompt shows the action + a short preview; `y/N` to run. On a
   terminal only a line entered after the prompt counts, so a queued message
   can't approve a command.
